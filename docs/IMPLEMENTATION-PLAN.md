@@ -35,4 +35,4 @@
 - [x] Translate the documentation and preview; remove private provenance and machine-specific examples.
 - [x] Audit source, history, author metadata, assets and packaged binaries; prepare clean local history.
 - [x] Package Windows x64 with its dependencies, licenses and a SHA-256 checksum; validate an isolated local Scoop install.
-- [ ] Confirm the package name, publish the repository/release and shared-bucket manifest, then verify the public download and Scoop installation.
+- [x] Confirm the package name, publish the repository/release and shared-bucket manifest, then verify the public download and Scoop installation.

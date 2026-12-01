@@ -43,9 +43,13 @@ The Windows 0.1.0 package was rebuilt with split debug information through a neu
 
 The archive includes the entire Release runtime, application and dependency licenses, and a SHA-256 sidecar. Source/history pattern checks and image metadata inspection identified private provenance and machine-specific examples in the unpublished history. Those were removed from the published tree; the public history starts from a new root using the GitHub noreply identity. The original local history and debug symbols are excluded from publication. Binary scanning identified a generated absolute path, which the neutral build removed. Pattern scanning and metadata review cannot guarantee that every form of private information has been found.
 
-An isolated Scoop root installed the archive through a local HTTP download using the proposed manifest. SHA-256 verification, extraction, the `allium` GUI command shim, Start menu shortcut target, and the installed application's dependency/authentication smoke check all passed. The test installation, shortcut and temporary shim PATH entry were removed, preserving existing Scoop apps and buckets.
+An isolated Scoop root installed from the public `nekoium/scoop-bucket` using `scoop bucket add nekoium https://github.com/nekoium/scoop-bucket` and `scoop install nekoium/allium`. SHA-256 verification, extraction, the `allium` GUI command shim, Start menu shortcut target, and the installed application's dependency/authentication smoke check passed. Launching the shim from a working directory outside the installation also passed. The test installation, shortcut and temporary shim PATH entry were removed, preserving existing Scoop apps and buckets.
 
-Remote publication is held pending the package-name decision. Public GitHub asset URLs, shared-bucket installation and hosted workflow execution remain unverified until publication is authorized again.
+The [public Windows 0.1.0 release](https://github.com/nekoium/Allium/releases/tag/v0.1.0) contains `Allium-0.1.0-windows-x64.zip` (13,185,212 bytes) and its checksum sidecar. An anonymous download matched SHA-256 `5b01a8fd201cd5c696b93f1cfedd38e20a7b75643e7808228474a3bf0588d5e6`; extraction and startup checks passed again. Windows version metadata reports CompanyName `nekoium`, ProductName/FileDescription `Allium`, and filename `allium.exe`. The executable is unsigned; Android retains application ID `dev.nekoium.allium`.
+
+The [shared-bucket manifest](https://github.com/nekoium/scoop-bucket/blob/main/bucket/allium.json) is in the same personal bucket documented by Myosotis. The [bucket workflow](https://github.com/nekoium/scoop-bucket/actions/runs/46568836311) passed its synchronization tests and public-source/hash checks.
+
+The [hosted Windows workflow](https://github.com/nekoium/Allium/actions/runs/46569566575) passed source analysis, formatting, tests and complete Release packaging on the Windows/Visual Studio 2022 image. This validation ran on `main` and skipped publication, retaining the existing release assets.
 
 ## Remaining manual checks
 
