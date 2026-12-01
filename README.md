@@ -1,0 +1,93 @@
+# <img src="assets/allium.svg" width="40" height="40" align="top" alt=""> Allium
+
+### A little space between your devices.
+
+A link to open on your phone, an image to paste on your computer, a note you only need today. Put it in Allium and pick it up on another device.
+
+Allium is a local-first temporary inbox for Windows and Android. Text and images become cards, sync through LAN / Tailscale or a Syncthing folder, and expire after 24 hours. You choose what to send; your system clipboard stays under your control.
+
+## Get started
+
+**Windows x64 · Portable · MIT licensed**
+
+Download [Allium 0.1.0](https://github.com/nekoium/Allium/releases/tag/v0.1.0), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
+
+Allium stays in the notification area. Press **Ctrl+Shift+Space** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open.
+
+Android support is available in source for Android 10 / API 29 or later. This release distributes Windows only; the Android debug build is development validation, not a signed production release.
+
+### Install with Scoop
+
+With [Scoop](https://scoop.sh) installed:
+
+```powershell
+scoop bucket add nekoium https://github.com/nekoium/scoop-bucket
+scoop install nekoium/allium
+```
+
+It adds a Start menu shortcut and an `allium` command. Quit Allium from its tray menu before updating with `scoop update allium`. Updates and uninstalling keep application-support data outside the installation folder.
+
+### Build from source
+
+Use Flutter 3.50.1 / Dart 3.14, and Visual Studio with **Desktop development with C++** and a Windows SDK. From this repository on Windows:
+
+```powershell
+flutter pub get
+dart analyze
+flutter test --no-pub
+flutter build windows --release --no-pub
+.\build\windows\x64\runner\Release\allium.exe
+```
+
+If plugin symlinks are unavailable, run `tools/Bootstrap.ps1 -Flutter <path-to-flutter.bat>` to prepare directory junctions, then use `--no-pub`. To create the complete Windows archive and checksum:
+
+```powershell
+.\tools\Package.ps1
+```
+
+Android builds use Android SDK 37, target API 36, minimum API 29, and Java 25 with the pinned Gradle configuration. `flutter build apk --debug --no-pub` creates a development APK. The first build downloads Gradle and missing SDK components; keep any proxy settings local.
+
+## Keep something for later
+
+Paste with the **Paste** button, attach images with **Attach**, or press **Ctrl+V** while the search field is not focused. On Android, send text or images through the system share menu.
+
+Typing in **Search** filters the cards. To save those words as a new card, press **Enter** on Windows or click **↵**. **Shift+Enter** adds a newline on Windows; Android's Enter adds a newline and ↵ creates the card. Clear empties the field and removes focus.
+
+Click text to edit it in place. Click a link to open it in your browser, or an image to preview it. Use the card's **Copy** button to copy text or a Windows image. Android image cards use **Download** to save to Downloads. **Delete** removes a card immediately.
+
+Cards are newest first. Editing keeps the original expiry time. Dragging a card changes its timestamp to fit the new position, moving its expiry earlier or later. Cards normally disappear 24 hours after their timestamp.
+
+## Connect your devices
+
+Open Settings and choose a sync mode on each device.
+
+For **LAN / Tailscale**, leave the default port **9527**, or enter another port and submit it. On the receiving device, click **Key** to copy its pairing key. On the other device, add a peer with the receiver's reachable address and key. Add the reverse peer as well for regular sync in both directions, and repeat for additional devices. Allow Allium through Windows Firewall on the network you intend to use.
+
+LAN HTTP is unencrypted and should be used only on trusted networks. Tailscale provides encrypted transport between devices across networks. Pairing keys grant access to cards and images; share them only with your own peers and keep the server off the public internet.
+
+For **Syncthing**, choose a dedicated folder on each device and configure Syncthing separately to sync those folders. Allium exchanges `cards`, `images`, and device-keyed `config.json` with that folder; the configuration contains pairing keys and peer addresses. On Android, grant access through the system folder picker. Syncthing is a separate application and is not bundled.
+
+Offline cards remain local and sync when devices reconnect. Android sync resumes when the app returns to the foreground; continuous background delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings.
+
+## Data and privacy
+
+Allium has no hosted account or cloud service. It stores JSON records and original images in the platform application-support directory and sends them only through your configured peers or shared folder. Settings include pairing keys and peer addresses. Deletion leaves small content-free tombstones to prevent stale devices from restoring removed cards; unreferenced images are cleaned up after a short grace period.
+
+The 24-hour lifetime is application cleanup, not secure erasure. Backups, filesystem recovery, shared-folder history, and offline copies can retain content. Check cards, settings, screenshots and logs for private information before sharing them in an issue.
+
+## Documentation
+
+- [Product and interaction design](docs/DESIGN.md)
+- [Interactive UI prototype](docs/ui-preview.html)
+- [Architecture and storage format](docs/ARCHITECTURE.md)
+- [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
+- [Validation results and remaining platform checks](docs/VALIDATION.md)
+- [Icon source and assets](docs/ICON-DESIGN.md)
+
+## Feedback
+
+[Report a problem or suggest an improvement](https://github.com/nekoium/Allium/issues).
+
+## License
+
+Allium is available under the [MIT License](LICENSE). The Windows package includes dependency notices in `THIRD_PARTY_NOTICES.txt` and the Microsoft runtime license in `VC_REDIST_LICENSE.txt`.

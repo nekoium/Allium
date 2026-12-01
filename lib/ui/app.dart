@@ -1,0 +1,292 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../controller.dart';
+import 'card.dart';
+import 'settings.dart';
+import 'theme.dart';
+
+class AlliumApp extends StatelessWidget {
+  const AlliumApp({super.key, required this.controller});
+  final AppController controller;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Allium',
+    debugShowCheckedModeBanner: false,
+    theme: alliumTheme(),
+    home: InboxPage(controller: controller),
+  );
+}
+
+class InboxPage extends StatefulWidget {
+  const InboxPage({super.key, required this.controller});
+  final AppController controller;
+  @override
+  State<InboxPage> createState() => _InboxPageState();
+}
+
+class _InboxPageState extends State<InboxPage> {
+  final query = TextEditingController();
+  final searchFocus = FocusNode();
+  StreamSubscription<Object>? errors;
+  bool settings = false;
+  AppController get app => widget.controller;
+  @override
+  void initState() {
+    super.initState();
+    app.addListener(_refresh);
+    errors = app.errors.stream.listen(_error);
+    query.addListener(_refresh);
+    HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _error(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(error.toString()),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  bool _key(KeyEvent event) {
+    if (!Platform.isWindows || event is! KeyDownEvent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      unawaited(windowManager.hide());
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyV &&
+        HardwareKeyboard.instance.isControlPressed &&
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() ==
+            null &&
+        !searchFocus.hasFocus &&
+        !settings) {
+      unawaited(app.run(app.platform.paste));
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _submit() async {
+    if (query.text.trim().isEmpty) return;
+    final text = query.text;
+    await app.run(() async {
+      await app.store.addText(text);
+      query.clear();
+    });
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    app.removeListener(_refresh);
+    unawaited(errors?.cancel());
+    query.removeListener(_refresh);
+    query.dispose();
+    searchFocus.dispose();
+    super.dispose();
+  }
+
+  Widget _header() {
+    final row = Row(
+      children: [
+        if (settings) ...[
+          IconButton(
+            tooltip: 'Back',
+            onPressed: () => setState(() => settings = false),
+            icon: const Icon(Icons.arrow_back),
+          ),
+          const SizedBox(width: 4),
+          const Text(
+            'Settings',
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w400),
+          ),
+        ] else ...[
+          SvgPicture.asset('assets/allium.svg', width: 27, height: 27),
+          const SizedBox(width: 9),
+          const Text(
+            'Allium',
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w500,
+              color: aubergine,
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: () {
+              searchFocus.unfocus();
+              setState(() => settings = true);
+            },
+            icon: const Icon(Icons.settings, size: 22),
+          ),
+        ],
+      ],
+    );
+    final header = Container(
+      height: Platform.isWindows ? 68 : 58,
+      padding: EdgeInsets.fromLTRB(
+        settings ? 8 : 20,
+        Platform.isWindows ? 8 : 0,
+        12,
+        0,
+      ),
+      child: row,
+    );
+    return Platform.isWindows ? DragToMoveArea(child: header) : header;
+  }
+
+  Widget _search() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: searchSurface,
+        borderRadius: BorderRadius.circular(26),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 6, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const SizedBox(
+              height: 40,
+              child: Icon(Icons.search, size: 21, color: secondary),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Focus(
+                onKeyEvent: (_, event) {
+                  if (Platform.isWindows &&
+                      event is KeyDownEvent &&
+                      event.logicalKey == LogicalKeyboardKey.enter &&
+                      !HardwareKeyboard.instance.isShiftPressed &&
+                      query.value.composing.isCollapsed) {
+                    unawaited(_submit());
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: query,
+                  focusNode: searchFocus,
+                  minLines: 1,
+                  maxLines: 4,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  style: const TextStyle(fontSize: 15, height: 22 / 15),
+                  decoration: const InputDecoration(
+                    hintText: 'Search',
+                    hintStyle: TextStyle(color: secondary),
+                    isCollapsed: true,
+                    contentPadding: EdgeInsets.symmetric(vertical: 9),
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (query.text.isEmpty) ...[
+              IconButton(
+                tooltip: 'Paste',
+                onPressed: () => app.run(app.platform.paste),
+                icon: const Icon(Icons.content_paste, color: plum, size: 21),
+              ),
+              IconButton(
+                tooltip: 'Attach',
+                onPressed: () => app.run(app.platform.attach),
+                icon: const Icon(Icons.attach_file, size: 21),
+              ),
+            ] else ...[
+              IconButton(
+                tooltip: 'Create card',
+                onPressed: _submit,
+                icon: const Icon(Icons.keyboard_return, color: plum, size: 21),
+              ),
+              IconButton(
+                tooltip: 'Clear',
+                onPressed: () {
+                  query.clear();
+                  searchFocus.unfocus();
+                },
+                icon: const Icon(Icons.close, size: 21),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+  Widget _stream() {
+    final all = app.store.cards;
+    final keyword = query.text.toLowerCase().trim();
+    final cards = keyword.isEmpty
+        ? all
+        : all
+              .where(
+                (c) =>
+                    c.kind == 'text' && c.text!.toLowerCase().contains(keyword),
+              )
+              .toList();
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+      buildDefaultDragHandles: false,
+      itemCount: cards.length,
+      proxyDecorator: (child, _, animation) =>
+          Material(color: Colors.transparent, child: child),
+      onReorderItem: (oldIndex, newIndex) {
+        final card = cards[oldIndex];
+        final target = newIndex >= cards.length
+            ? all.length - 1
+            : all.indexWhere((c) => c.id == cards[newIndex].id);
+        unawaited(app.run(() => app.store.move(card.id, target)));
+      },
+      itemBuilder: (context, index) {
+        final card = cards[index];
+        final body = Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: InboxCard(
+            key: ValueKey('content-${card.id}'),
+            card: card,
+            store: app.store,
+            index: index,
+            onError: _error,
+            onCopy: () => app.run(() => app.platform.copyOrSave(card)),
+            onDelete: () => app.run(() => app.store.delete(card.id)),
+            onEdit: (text) => app.run(() => app.store.edit(card.id, text)),
+          ),
+        );
+        return ReorderableDelayedDragStartListener(
+          key: ValueKey(card.id),
+          index: index,
+          enabled: keyword.isEmpty,
+          child: body,
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Column(
+        children: [
+          _header(),
+          if (!settings) _search(),
+          Expanded(child: settings ? SettingsPage(controller: app) : _stream()),
+        ],
+      ),
+    ),
+  );
+}

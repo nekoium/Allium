@@ -1,0 +1,219 @@
+import 'dart:convert';
+import 'dart:math';
+
+const ttlMs = 24 * 60 * 60 * 1000;
+const maxTextLength = 1024 * 1024;
+const maxImageBytes = 20 * 1024 * 1024;
+final idPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+final imagePattern = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
+
+class CardRecord {
+  const CardRecord({
+    required this.id,
+    required this.kind,
+    required this.timestamp,
+    required this.revision,
+    required this.writer,
+    this.text,
+    this.image,
+    this.deleted = false,
+  });
+  final String id, kind, writer;
+  final String? text, image;
+  final double timestamp;
+  final int revision;
+  final bool deleted;
+
+  bool expired(double now) => timestamp + ttlMs <= now;
+  Map<String, dynamic> toJson() => {
+    'schema': 1,
+    'id': id,
+    'kind': kind,
+    'timestamp': timestamp,
+    'revision': revision,
+    'writer': writer,
+    if (!deleted && text != null) 'text': text,
+    if (!deleted && image != null) 'image': image,
+    'deleted': deleted,
+  };
+  String get canonical => jsonEncode(toJson());
+
+  factory CardRecord.fromJson(dynamic value) {
+    if (value is! Map ||
+        value['schema'] != 1 ||
+        value['id'] is! String ||
+        !idPattern.hasMatch(value['id']) ||
+        value['writer'] is! String ||
+        !idPattern.hasMatch(value['writer']) ||
+        value['timestamp'] is! num ||
+        !(value['timestamp'] as num).isFinite ||
+        value['timestamp'] < 0 ||
+        value['timestamp'] > 8640000000000000 ||
+        value['revision'] is! int ||
+        value['revision'] < 1 ||
+        value['revision'] > 9007199254740990 ||
+        value['deleted'] is! bool ||
+        !['text', 'image'].contains(value['kind'])) {
+      throw const FormatException('Invalid card record');
+    }
+    final text = value['text'], image = value['image'];
+    if (value['deleted'] != true &&
+        ((value['kind'] == 'text' &&
+                (text is! String || text.length > maxTextLength)) ||
+            (value['kind'] == 'image' &&
+                (image is! String || !imagePattern.hasMatch(image))))) {
+      throw const FormatException('Invalid card content');
+    }
+    return CardRecord(
+      id: value['id'],
+      kind: value['kind'],
+      timestamp: (value['timestamp'] as num).toDouble(),
+      revision: value['revision'],
+      writer: value['writer'],
+      text: value['deleted'] ? null : text as String?,
+      image: value['deleted'] ? null : image as String?,
+      deleted: value['deleted'],
+    );
+  }
+
+  CardRecord change({
+    String? text,
+    double? timestamp,
+    bool? deleted,
+    required String writer,
+  }) => CardRecord(
+    id: id,
+    kind: kind,
+    timestamp: timestamp ?? this.timestamp,
+    revision: revision + 1,
+    writer: writer,
+    text: (deleted ?? this.deleted) ? null : (text ?? this.text),
+    image: (deleted ?? this.deleted) ? null : image,
+    deleted: deleted ?? this.deleted,
+  );
+}
+
+CardRecord winner(CardRecord a, CardRecord b) {
+  // Deletion is absorbing: an offline edit must never revive a removed card.
+  if (a.deleted != b.deleted) return a.deleted ? a : b;
+  final revision = a.revision.compareTo(b.revision);
+  if (revision != 0) return revision > 0 ? a : b;
+  final writer = a.writer.compareTo(b.writer);
+  if (writer != 0) return writer > 0 ? a : b;
+  return a.canonical.compareTo(b.canonical) >= 0 ? a : b;
+}
+
+double timestampBetween(double? above, double? below, double now) {
+  final result = above == null
+      ? (below == null ? now : min(now, below + 1))
+      : (below == null ? above - 1 : below + (above - below) / 2);
+  if (!result.isFinite ||
+      result < 0 ||
+      (above != null && result >= above) ||
+      (below != null && result <= below)) {
+    throw StateError('No timestamp space at this position');
+  }
+  return result;
+}
+
+String imageExtension(List<int> bytes) {
+  if (bytes.length >= 8 &&
+      bytes.take(8).join(',') == '137,80,78,71,13,10,26,10') {
+    return 'png';
+  }
+  if (bytes.length >= 3 &&
+      bytes[0] == 255 &&
+      bytes[1] == 216 &&
+      bytes[2] == 255) {
+    return 'jpg';
+  }
+  if (bytes.length >= 6 &&
+      ascii
+          .decode(bytes.take(6).toList(), allowInvalid: true)
+          .startsWith('GIF8')) {
+    return 'gif';
+  }
+  if (bytes.length >= 12 &&
+      ascii.decode(bytes.take(4).toList(), allowInvalid: true) == 'RIFF' &&
+      ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP') {
+    return 'webp';
+  }
+  throw const FormatException('Unsupported image');
+}
+
+class Peer {
+  Peer(String address, this.key) : address = normalizeAddress(address) {
+    if (!RegExp(r'^[A-Za-z0-9_-]{24,128}$').hasMatch(key)) {
+      throw const FormatException('Invalid pairing key');
+    }
+  }
+  final String address, key;
+  Map<String, dynamic> toJson() => {'address': address, 'key': key};
+  factory Peer.fromJson(Map<String, dynamic> json) =>
+      Peer(json['address'] as String, json['key'] as String);
+}
+
+String normalizeAddress(String address) {
+  final uri = Uri.parse(address.contains('://') ? address : 'http://$address');
+  if (!['http', 'https'].contains(uri.scheme) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      (uri.path.isNotEmpty && uri.path != '/') ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.port < 1 ||
+      uri.port > 65535) {
+    throw const FormatException('Invalid peer address');
+  }
+  return uri.replace(path: '').toString().replaceFirst(RegExp(r'/$'), '');
+}
+
+class AppConfig {
+  AppConfig({
+    this.mode = 'lan',
+    List<Peer>? peers,
+    this.notifications = true,
+    this.port = 9527,
+    String? key,
+    this.folder,
+  }) : peers = peers ?? [],
+       key = key ?? _newKey();
+  String mode, key;
+  List<Peer> peers;
+  bool notifications;
+  int port;
+  String? folder;
+  static String _newKey() => base64Url.encode(
+    List<int>.generate(24, (_) => Random.secure().nextInt(256)),
+  );
+  Map<String, dynamic> toJson() => {
+    'mode': mode,
+    'peers': peers.map((p) => p.toJson()).toList(),
+    'notifications': notifications,
+    'port': port,
+    'key': key,
+    'folder': folder,
+  };
+  factory AppConfig.fromJson(Map<String, dynamic> json) {
+    final config = AppConfig(
+      mode: json['mode'] as String,
+      notifications: json['notifications'] as bool,
+      port: json['port'] as int,
+      key: json['key'] as String,
+      folder: json['folder'] as String?,
+      peers: (json['peers'] as List)
+          .map((p) => Peer.fromJson(Map<String, dynamic>.from(p)))
+          .toList(),
+    );
+    if (!['lan', 'syncthing'].contains(config.mode) ||
+        config.port < 1 ||
+        config.port > 65535 ||
+        !RegExp(r'^[A-Za-z0-9_-]{24,128}$').hasMatch(config.key) ||
+        config.peers.length > 64) {
+      throw const FormatException('Invalid configuration');
+    }
+    return config;
+  }
+}

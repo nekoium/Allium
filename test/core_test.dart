@@ -1,0 +1,210 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:allium/core/model.dart';
+import 'package:allium/core/store.dart';
+import 'package:allium/core/sync.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
+
+void main() {
+  late Directory temp;
+  final stores = <CardStore>[];
+  final servers = <PeerSync>[];
+  double now = 200000000;
+  Future<CardStore> store(String name) async {
+    final s = CardStore(
+      Directory('${temp.path}/$name'),
+      const Uuid().v4(),
+      clock: () => now,
+    );
+    await s.open();
+    stores.add(s);
+    return s;
+  }
+
+  setUp(() async {
+    await Directory('.tmp').create(recursive: true);
+    temp = await Directory('.tmp').createTemp('core-');
+    now = 200000000;
+  });
+  tearDown(() async {
+    for (final s in servers) {
+      await s.close();
+    }
+    servers.clear();
+    for (final s in stores) {
+      await s.close();
+    }
+    stores.clear();
+    await temp.delete(recursive: true);
+  });
+
+  test('persists JSON, text edits preserve TTL; exact 24h expiry redacts tombstone', () async {
+    final a = await store('a');
+    final card = await a.addText('hello');
+    now += 1000;
+    await a.edit(card.id, 'edited');
+    expect(a.cards.single.timestamp, card.timestamp);
+    final b = CardStore(a.directory, a.deviceId, clock: () => now);
+    await b.open();
+    stores.add(b);
+    expect(b.cards.single.text, 'edited');
+    now = card.timestamp + ttlMs - 1;
+    await b.expire();
+    expect(b.cards, hasLength(1));
+    now += 1;
+    await b.expire();
+    expect(b.cards, isEmpty);
+    expect(b.records.single.deleted, isTrue);
+    expect(b.records.single.toJson().containsKey('text'), isFalse);
+    await b.merge([card]);
+    expect(b.cards, isEmpty);
+  });
+
+  test(
+    'drag adjusts only moved timestamp and TTL; middle, bottom and top',
+    () async {
+      final a = await store('a');
+      final one = await a.addText('one');
+      now += 100;
+      final two = await a.addText('two');
+      now += 100;
+      final three = await a.addText('three');
+      await a.move(one.id, 1);
+      expect(a.cards.map((c) => c.text), ['three', 'one', 'two']);
+      expect(a.cards[1].timestamp, (three.timestamp + two.timestamp) / 2);
+      expect(
+        a.records.firstWhere((c) => c.id == two.id).timestamp,
+        two.timestamp,
+      );
+      await a.move(three.id, 2);
+      expect(a.cards.last.timestamp, two.timestamp - 1);
+      now += 100;
+      await a.move(three.id, 0);
+      expect(a.cards.first.id, three.id);
+      expect(() => timestampBetween(1, 1, now), throwsStateError);
+    },
+  );
+
+  test('concurrent edits converge deterministically and deletion absorbs newer edits', () async {
+    final a = await store('a'), b = await store('b');
+    final card = await a.addText('base');
+    await b.merge(a.records);
+    await a.edit(card.id, 'A');
+    await b.edit(card.id, 'B');
+    final oldA = a.records.toList(), oldB = b.records.toList();
+    await a.merge(oldB);
+    await b.merge(oldA);
+    expect(a.cards.single.canonical, b.cards.single.canonical);
+    await a.delete(card.id);
+    await b.edit(card.id, 'late');
+    await b.merge(a.records);
+    await a.merge(b.records);
+    expect(a.cards, isEmpty);
+    expect(b.cards, isEmpty);
+  });
+
+  test('invalid schema, traversal, corrupt external JSON and hash mismatch rejected', () async {
+    final a = await store('a');
+    final card = await a.addText('safe');
+    await File('${a.directory.path}/cards/${card.id}.json').writeAsString('{');
+    await a.scan();
+    expect(a.cards.single.text, 'safe');
+    expect(
+      () => CardRecord.fromJson({...card.toJson(), 'timestamp': double.nan}),
+      throwsFormatException,
+    );
+    expect(() => a.imageFile('../../x'), throwsFormatException);
+    expect(
+      () => Peer('http://user:pass@localhost:42', 'a' * 32),
+      throwsFormatException,
+    );
+    expect(
+      () => Peer('http://localhost:42/path', 'a' * 32),
+      throwsFormatException,
+    );
+    await expectLater(
+      a.putImage('${'0' * 64}.png', [137, 80, 78, 71, 13, 10, 26, 10]),
+      throwsFormatException,
+    );
+  });
+
+  test('three peers sync offline creation, images, edits and deletes with a sleeping peer', () async {
+    final a = await store('a'), b = await store('b'), c = await store('c');
+    for (final s in [b, c]) {
+      final server = PeerSync(s);
+      await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+      servers.add(server);
+      a.config.peers.add(Peer('127.0.0.1:${server.port}', s.config.key));
+    }
+    a.config.peers.add(Peer('127.0.0.1:1', 'a' * 32));
+    final text = await a.addText('offline');
+    await b.addText('from B');
+    final image = await a.addImage(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      ),
+    );
+    final sync = PeerSync(a);
+    await sync.sync();
+    expect(b.cards.map((c) => c.id), contains(text.id));
+    expect(await c.imageFile(image.image!).exists(), isTrue);
+    await sync.sync();
+    expect(c.cards.map((c) => c.text), contains('from B'));
+    await a.delete(text.id);
+    await sync.sync();
+    expect(b.cards.any((r) => r.id == text.id), isFalse);
+    expect(sync.errors.keys, contains('http://127.0.0.1:1'));
+  });
+
+  test(
+    'HTTP refuses unauthenticated peers and invalid records without mutation',
+    () async {
+      final a = await store('a');
+      final server = PeerSync(a);
+      await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+      servers.add(server);
+      final client = HttpClient();
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+      );
+      final res = await req.close();
+      expect(res.statusCode, 401);
+      await res.drain<void>();
+      final bad = await client.postUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+      );
+      bad.headers.set('Authorization', 'Bearer ${a.config.key}');
+      bad.write('[{}]');
+      final result = await bad.close();
+      expect(result.statusCode, 400);
+      await result.drain<void>();
+      expect(a.records, isEmpty);
+      client.close(force: true);
+    },
+  );
+
+  test('Syncthing folder imports originals, merges concurrent JSON, preserves device configs', () async {
+    final a = await store('a'), b = await store('b');
+    final folder = DirectorySyncFolder(Directory('${temp.path}/shared'));
+    a.config.notifications = false;
+    await a.saveConfig();
+    final card = await a.addText('folder');
+    await syncFolder(a, folder);
+    await syncFolder(b, folder);
+    expect(b.cards.single.text, 'folder');
+    expect(b.config.notifications, isTrue);
+    await b.edit(card.id, 'from b');
+    await syncFolder(b, folder);
+    await syncFolder(a, folder);
+    expect(a.cards.single.text, 'from b');
+    await a.delete(card.id);
+    await syncFolder(a, folder);
+    await syncFolder(b, folder);
+    expect(b.cards, isEmpty);
+    final config =
+        jsonDecode(utf8.decode((await folder.read('config.json'))!)) as Map;
+    expect(config.keys, containsAll([a.deviceId, b.deviceId]));
+  });
+}

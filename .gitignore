@@ -1,0 +1,16 @@
+.tools/
+.tmp/
+dist/
+.dart_tool/
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+build/
+android/.gradle/
+android/local.properties
+*.iml
+.idea/
+windows/flutter/ephemeral/
+android/app/debug/
+android/app/profile/
+android/app/release/

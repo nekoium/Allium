@@ -1,0 +1,291 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/model.dart';
+import '../core/store.dart';
+import 'theme.dart';
+
+const cardTextStyle = TextStyle(fontSize: 15, height: 23 / 15, color: ink);
+
+class InboxCard extends StatefulWidget {
+  const InboxCard({
+    super.key,
+    required this.card,
+    required this.store,
+    required this.onCopy,
+    required this.onDelete,
+    required this.onEdit,
+    required this.onError,
+    required this.index,
+  });
+  final CardRecord card;
+  final CardStore store;
+  final int index;
+  final VoidCallback onCopy, onDelete;
+  final Future<void> Function(String) onEdit;
+  final void Function(Object) onError;
+  @override
+  State<InboxCard> createState() => _InboxCardState();
+}
+
+class _InboxCardState extends State<InboxCard> {
+  final controller = TextEditingController();
+  final focus = FocusNode();
+  final List<TapGestureRecognizer> recognizers = [];
+  bool editing = false;
+  double? editingHeight;
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(_blur);
+  }
+
+  void _blur() {
+    if (!focus.hasFocus && editing) unawaited(commit());
+  }
+
+  Future<void> commit() async {
+    if (!editing) return;
+    final value = controller.text;
+    setState(() {
+      editing = false;
+      editingHeight = null;
+    });
+    if (value != widget.card.text) await widget.onEdit(value);
+  }
+
+  @override
+  void dispose() {
+    for (final recognizer in recognizers) {
+      recognizer.dispose();
+    }
+    focus.removeListener(_blur);
+    focus.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
+  List<InlineSpan> _linkify(String text) {
+    for (final recognizer in recognizers) {
+      recognizer.dispose();
+    }
+    recognizers.clear();
+    final spans = <InlineSpan>[];
+    var start = 0;
+    for (final match in RegExp(r'https?://[^\s<>]+').allMatches(text)) {
+      if (match.start > start) {
+        spans.add(TextSpan(text: text.substring(start, match.start)));
+      }
+      final url = match.group(0)!;
+      final recognizer = TapGestureRecognizer()
+        ..onTap = () async {
+          try {
+            if (!await launchUrl(
+              Uri.parse(url),
+              mode: LaunchMode.externalApplication,
+            )) {
+              throw const FormatException('Cannot open link');
+            }
+          } catch (e) {
+            widget.onError(e);
+          }
+        };
+      recognizers.add(recognizer);
+      spans.add(
+        TextSpan(
+          text: url,
+          style: const TextStyle(color: plum),
+          recognizer: recognizer,
+        ),
+      );
+      start = match.end;
+    }
+    spans.add(TextSpan(text: text.substring(start)));
+    return spans;
+  }
+
+  Widget _text() => LayoutBuilder(
+    builder: (context, constraints) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: widget.card.text!.isEmpty ? ' ' : widget.card.text,
+          style: cardTextStyle,
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: constraints.maxWidth);
+      final height = painter.height;
+      painter.dispose();
+      return SizedBox(
+        height: editingHeight ?? height,
+        width: double.infinity,
+        child: editing
+            ? TextField(
+                controller: controller,
+                focusNode: focus,
+                style: cardTextStyle,
+                strutStyle: const StrutStyle(fontSize: 15, height: 23 / 15),
+                expands: true,
+                minLines: null,
+                maxLines: null,
+                textAlignVertical: TextAlignVertical.top,
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  isCollapsed: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                onTapOutside: (_) => focus.unfocus(),
+              )
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  controller.text = widget.card.text!;
+                  controller.selection = TextSelection.collapsed(
+                    offset: controller.text.length,
+                  );
+                  setState(() {
+                    editing = true;
+                    editingHeight = height;
+                  });
+                  focus.requestFocus();
+                },
+                child: Text.rich(
+                  TextSpan(children: _linkify(widget.card.text!)),
+                  style: cardTextStyle,
+                ),
+              ),
+      );
+    },
+  );
+  Widget _image() {
+    final file = widget.store.imageFile(widget.card.image!);
+    return GestureDetector(
+      onTap: () => showDialog<void>(
+        context: context,
+        barrierColor: ink.withValues(alpha: .94),
+        builder: (context) => GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: InteractiveViewer(
+                    child: Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.broken_image_outlined,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxHeight: 260,
+            minHeight: 80,
+            minWidth: double.infinity,
+          ),
+          child: Image.file(
+            file,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox(
+              height: 100,
+              child: Icon(Icons.broken_image_outlined),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final time = DateTime.fromMillisecondsSinceEpoch(
+      widget.card.timestamp.round(),
+    );
+    final timestamp =
+        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    final download = Platform.isAndroid && widget.card.kind == 'image';
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F311B4A),
+            blurRadius: 3,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 16, 8, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8, bottom: 8),
+            child: widget.card.kind == 'text' ? _text() : _image(),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: ReorderableDragStartListener(
+                  index: widget.index,
+                  enabled: !editing,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Text(
+                        timestamp,
+                        style: const TextStyle(fontSize: 12, color: secondary),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: download ? 'Download' : 'Copy',
+                onPressed: widget.onCopy,
+                icon: Icon(
+                  download ? Icons.download_outlined : Icons.content_copy,
+                  size: 19,
+                  color: plum,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete',
+                onPressed: widget.onDelete,
+                icon: const Icon(Icons.delete_outline, size: 21),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Allium — Material 3 Plum &amp; Lilac</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Roboto", "Noto Sans SC", "Microsoft YaHei", -apple-system, sans-serif;
+    background: #ffffff;
+    color: #211B29;
+    padding: 18px 12px;
+  }
+
+  .devices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 32px;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .device-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .device-name {
+    font-size: 12px;
+    font-weight: 500;
+    color: #6b7280;
+  }
+
+  .m3-surface {
+    --md-bg: #F8F7FA;
+    --md-container-low: #FFFFFF;
+    --md-container: #EFEBF4;
+    --md-container-high: #E5DFED;
+    --md-on-surface: #211B29;
+    --md-on-surface-var: #665E72;
+    --md-outline: #DDD6E6;
+    --md-primary: #543675;
+    --md-lilac: #8D6AB3;
+    --md-aubergine: #311B4A;
+    --md-primary-container: #EAE0F7;
+    --md-on-primary-container: #311B4A;
+    --md-error: #BA1A1A;
+
+    background: var(--md-bg);
+    color: var(--md-on-surface);
+    font-family: "Roboto", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .win-window {
+    width: 380px;
+    height: 548px;
+    border-radius: 16px;
+    border: 1px solid var(--md-outline);
+    box-shadow: 0 12px 32px rgba(49, 27, 74, 0.12), 0 2px 6px rgba(49, 27, 74, 0.05);
+  }
+
+  .phone-bezel {
+    padding: 10px;
+    border-radius: 36px;
+    background: #1E1924;
+    box-shadow: 0 16px 36px rgba(33, 27, 41, 0.22);
+  }
+  .phone-screen {
+    width: 340px;
+    height: 620px;
+    border-radius: 26px;
+  }
+
+  .sys-bar {
+    height: 28px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--md-on-surface);
+    flex-shrink: 0;
+  }
+  .sys-icons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .m3-top-bar {
+    height: 58px;
+    padding: 0 12px 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .win-window .m3-top-bar {
+    height: 68px;
+    padding-top: 8px;
+  }
+  .m3-top-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .m3-title {
+    font-size: 21px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--md-aubergine);
+  }
+  .m3-title.plain {
+    font-weight: 400;
+    color: var(--md-on-surface);
+  }
+
+  .m3-icon-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--md-on-surface-var);
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s, color 0.15s;
+  }
+  .m3-icon-btn svg {
+    display: block;
+  }
+  .m3-icon-btn:hover {
+    background: rgba(84, 54, 117, 0.07);
+    color: var(--md-on-surface);
+  }
+  .m3-icon-btn.primary {
+    color: var(--md-primary);
+  }
+  .m3-icon-btn.primary:hover {
+    background: rgba(84, 54, 117, 0.10);
+  }
+  .m3-icon-btn.del:hover {
+    background: rgba(186, 26, 26, 0.08);
+    color: var(--md-error);
+  }
+
+  .search-area {
+    padding: 2px 16px 14px;
+    flex-shrink: 0;
+  }
+  .m3-search-bar {
+    min-height: 52px;
+    background: var(--md-container);
+    border-radius: 26px;
+    padding: 6px 6px 6px 18px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .m3-search-bar:focus-within {
+    background: var(--md-container-low);
+    box-shadow: 0 0 0 2px var(--md-primary);
+  }
+  .search-leading {
+    color: var(--md-on-surface-var);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 40px;
+  }
+  .m3-input {
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--md-on-surface);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 22px;
+    width: 100%;
+    min-width: 0;
+    resize: none;
+    overflow: hidden;
+    padding: 9px 0;
+    max-height: 110px;
+  }
+  .m3-input::placeholder {
+    color: var(--md-on-surface-var);
+  }
+  .bar-trailing {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    align-self: flex-end;
+  }
+
+  .m3-stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .m3-stream::-webkit-scrollbar { width: 4px; }
+  .m3-stream::-webkit-scrollbar-thumb { background: #D2C9DD; border-radius: 99px; }
+
+  .m3-card {
+    background: var(--md-container-low);
+    border-radius: 16px;
+    padding: 16px 16px 10px;
+    box-shadow: 0 1px 3px rgba(49, 27, 74, 0.06), 0 1px 2px rgba(49, 27, 74, 0.04);
+    transition: box-shadow 0.15s, opacity 0.15s;
+    cursor: grab;
+  }
+  .m3-card:hover {
+    box-shadow: 0 3px 8px rgba(49, 27, 74, 0.09), 0 1px 3px rgba(49, 27, 74, 0.05);
+  }
+  .m3-card.dragging { opacity: 0.45; }
+  .m3-card.drag-over { box-shadow: 0 -2px 0 0 var(--md-primary); }
+
+  .m3-card-text,
+  .m3-inline-edit {
+    display: block;
+    width: 100%;
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 23px;
+    color: var(--md-on-surface);
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin-bottom: 8px;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+  }
+  .m3-card-text { cursor: text; }
+  .m3-inline-edit {
+    resize: none;
+    overflow: hidden;
+    caret-color: var(--md-primary);
+  }
+  .m3-link {
+    color: var(--md-primary);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .m3-link:hover {
+    color: var(--md-lilac);
+    text-decoration: underline;
+  }
+
+  .m3-card-media {
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--md-container);
+    cursor: pointer;
+    margin-bottom: 8px;
+  }
+  .m3-card-media svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .m3-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .m3-time {
+    font-size: 12px;
+    color: var(--md-on-surface-var);
+    font-variant-numeric: tabular-nums;
+  }
+  .m3-card-actions {
+    display: flex;
+    align-items: center;
+    margin-right: -8px;
+  }
+  .m3-card-actions .m3-icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .m3-settings {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 16px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .m3-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 6px;
+  }
+  .m3-sec-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--md-primary);
+  }
+  .m3-segmented {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid #968BA3;
+    border-radius: 20px;
+    overflow: hidden;
+    height: 40px;
+  }
+  .m3-seg-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--md-on-surface);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .m3-seg-item + .m3-seg-item {
+    border-left: 1px solid #968BA3;
+  }
+  .m3-seg-item.selected {
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+  }
+  .peer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .m3-outlined-box {
+    border: 1px solid #968BA3;
+    border-radius: 12px;
+    padding: 8px 8px 8px 14px;
+    font-size: 14px;
+    color: var(--md-on-surface);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .m3-outlined-box .m3-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+  .m3-list-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 4px;
+    font-size: 15px;
+    color: var(--md-on-surface);
+  }
+  .m3-switch {
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    background: var(--md-primary);
+    border: none;
+    position: relative;
+    cursor: pointer;
+    transition: background 0.18s;
+  }
+  .m3-switch::after {
+    content: "";
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: #FFFFFF;
+    top: 4px;
+    left: 24px;
+    transition: left 0.18s, width 0.18s, height 0.18s, top 0.18s;
+  }
+  .m3-switch.off {
+    background: var(--md-container-high);
+    box-shadow: inset 0 0 0 2px #7B7287;
+  }
+  .m3-switch.off::after {
+    width: 16px;
+    height: 16px;
+    background: #7B7287;
+    top: 8px;
+    left: 8px;
+  }
+
+  .m3-snackbar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    background: #311B4A;
+    color: #F8F7FA;
+    font-size: 13.5px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(49,27,74,0.24);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.16s, transform 0.16s;
+    z-index: 20;
+  }
+  .m3-snackbar.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .m3-lightbox {
+    position: absolute;
+    inset: 0;
+    background: rgba(33, 27, 41, 0.92);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 30;
+  }
+  .m3-lightbox-media {
+    width: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .m3-lightbox-media svg { display: block; width: 100%; height: auto; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="devices">
+  <!-- WINDOWS -->
+  <div class="device-wrap">
+    <div class="device-name">Windows</div>
+    <div class="m3-surface win-window" id="winApp">
+      <div class="m3-top-bar" id="winHeader"></div>
+      <div class="search-area" id="winCompose">
+        <div class="m3-search-bar">
+          <span class="search-leading">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          </span>
+          <textarea class="m3-input" id="winInput" rows="1" placeholder="Search"></textarea>
+          <div class="bar-trailing" id="winTrailing"></div>
+        </div>
+      </div>
+      <div class="m3-stream" id="winStream"></div>
+      <div class="m3-settings hidden" id="winSettings"></div>
+      <div class="m3-snackbar" id="winSnack"></div>
+      <div class="m3-lightbox hidden" id="winLightbox"></div>
+    </div>
+  </div>
+
+  <!-- ANDROID -->
+  <div class="device-wrap">
+    <div class="device-name">Android</div>
+    <div class="phone-bezel">
+      <div class="m3-surface phone-screen" id="androidApp">
+        <div class="sys-bar">
+          <span>20:57</span>
+          <div class="sys-icons">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3a4.237 4.237 0 0 0-6 0zm-4-4l2 2a7.074 7.074 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/></svg>
+          </div>
+        </div>
+        <div class="m3-top-bar" id="androidHeader"></div>
+        <div class="search-area" id="androidCompose">
+          <div class="m3-search-bar">
+            <span class="search-leading">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+            </span>
+            <textarea class="m3-input" id="androidInput" rows="1" placeholder="Search"></textarea>
+            <div class="bar-trailing" id="androidTrailing"></div>
+          </div>
+        </div>
+        <div class="m3-stream" id="androidStream"></div>
+        <div class="m3-settings hidden" id="androidSettings"></div>
+        <div class="m3-snackbar" id="androidSnack"></div>
+        <div class="m3-lightbox hidden" id="androidLightbox"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const alliumMark = `<svg width="27" height="27" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg"><path fill="#543675" d="M 128.0 93.0 C 165.0 65.0 163.0 32.0 128.0 13.0 C 93.0 32.0 91.0 65.0 128.0 93.0 Z"/><path fill="#8D6AB3" d="M 158.3 110.5 C 201.1 128.5 228.6 110.3 227.6 70.5 C 193.6 49.7 164.1 64.5 158.3 110.5 Z"/><path fill="#543675" d="M 158.3 145.5 C 164.1 191.5 193.6 206.3 227.6 185.5 C 228.6 145.7 201.1 127.5 158.3 145.5 Z"/><path fill="#8D6AB3" d="M 128.0 163.0 C 91.0 191.0 93.0 224.0 128.0 243.0 C 163.0 224.0 165.0 191.0 128.0 163.0 Z"/><path fill="#543675" d="M 97.7 145.5 C 54.9 127.5 27.4 145.7 28.4 185.5 C 62.4 206.3 91.9 191.5 97.7 145.5 Z"/><path fill="#8D6AB3" d="M 97.7 110.5 C 91.9 64.5 62.4 49.7 28.4 70.5 C 27.4 110.3 54.9 128.5 97.7 110.5 Z"/><circle cx="128" cy="128" r="22" fill="#311B4A"/></svg>`;
+
+  const cleanPhotoSvg = `
+    <svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg">
+      <rect width="360" height="180" fill="#E9E3F2"/>
+      <circle cx="272" cy="54" r="24" fill="#FAF7FC"/>
+      <path d="M0 134 C80 100 160 144 250 112 C300 94 335 106 360 116 L360 180 L0 180 Z" fill="#8D6AB3" opacity="0.65"/>
+      <path d="M0 154 C110 128 210 164 360 136 L360 180 L0 180 Z" fill="#543675"/>
+    </svg>`;
+
+  const iconSettings = `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.04 7.04 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>`;
+  const iconBack = `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>`;
+  const iconPaste = `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0S9.6.84 9.18 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>`;
+  const iconAttach = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16.5 7.5V16a4.5 4.5 0 0 1-9 0V6.5a3 3 0 0 1 6 0V15a1.5 1.5 0 0 1-3 0V7.5"/></svg>`;
+  const iconReturn = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"><path d="M19 7v6H6.5"/><path d="M10.5 8.5 6 13l4.5 4.5" stroke-linecap="butt"/></svg>`;
+  const iconClose = `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`;
+  const iconAdd = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>`;
+  const iconCopy = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>`;
+  const iconDownload = `<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M18 15v4H6v-4H4v4c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-4h-2zm-1-4-1.41-1.41L13 12.17V3h-2v9.17L8.41 9.59 7 11l5 5 5-5z"/></svg>`;
+  const iconDelete = `<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM8 9h8v10H8V9zm7.5-5l-1-1h-5l-1 1H5v2h14V4h-3.5z"/></svg>`;
+  const iconCheck = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>`;
+
+  const state = {
+    winSettingsOpen: false,
+    androidSettingsOpen: false,
+    winQuery: '',
+    androidQuery: '',
+    syncMode: 'lan',
+    peers: ['192.0.2.10:9527', '192.0.2.20:9527'],
+    notifications: true,
+    editing: null,
+    editingHeight: null,
+    cards: [
+      { id: 'c1', type: 'text', time: '20:55', text: 'Repository\nhttps://github.com/nekoium/Allium' },
+      { id: 'c2', type: 'image', time: '19:22', svg: cleanPhotoSvg },
+      { id: 'c3', type: 'text', time: '18:05', text: 'Pick up on the way\nOat milk, short USB-C cable' }
+    ]
+  };
+
+  let dragSrcId = null;
+
+  function showSnack(platform, msg) {
+    const el = document.getElementById(platform === 'win' ? 'winSnack' : 'androidSnack');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 1400);
+  }
+
+  function linkify(str) {
+    const esc = str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return esc.replace(/(https?:\/\/[^\s<]+)/g, '<a class="m3-link" href="$1" data-url="$1">$1</a>');
+  }
+
+  function autoResizeTextarea(el) {
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 110) + 'px';
+  }
+
+  function commitQuickNote(platform) {
+    const input = document.getElementById(platform === 'win' ? 'winInput' : 'androidInput');
+    const val = (platform === 'win' ? state.winQuery : state.androidQuery).trim();
+    if (!val) return;
+    state.cards.unshift({ id: 'c' + Date.now(), type: 'text', time: '20:57', text: val });
+    if (platform === 'win') state.winQuery = '';
+    else state.androidQuery = '';
+    input.value = '';
+    autoResizeTextarea(input);
+    render();
+    showSnack(platform, 'Added');
+  }
+
+  function renderHeader(platform) {
+    const isSettings = platform === 'win' ? state.winSettingsOpen : state.androidSettingsOpen;
+    const el = document.getElementById(platform === 'win' ? 'winHeader' : 'androidHeader');
+    if (isSettings) {
+      el.innerHTML = `
+        <div class="m3-top-left">
+          <button class="m3-icon-btn" aria-label="Back">${iconBack}</button>
+          <span class="m3-title plain">Settings</span>
+        </div>
+      `;
+      el.querySelector('button').addEventListener('click', () => {
+        if (platform === 'win') state.winSettingsOpen = false;
+        else state.androidSettingsOpen = false;
+        render();
+      });
+    } else {
+      el.innerHTML = `
+        <div class="m3-top-left">
+          ${alliumMark}
+          <span class="m3-title">Allium</span>
+        </div>
+        <button class="m3-icon-btn" aria-label="Settings">${iconSettings}</button>
+      `;
+      el.querySelector('button').addEventListener('click', () => {
+        if (platform === 'win') state.winSettingsOpen = true;
+        else state.androidSettingsOpen = true;
+        render();
+      });
+    }
+  }
+
+  function renderSearchTrailing(platform) {
+    const query = platform === 'win' ? state.winQuery : state.androidQuery;
+    const trailing = document.getElementById(platform === 'win' ? 'winTrailing' : 'androidTrailing');
+    const input = document.getElementById(platform === 'win' ? 'winInput' : 'androidInput');
+
+    if (query.length > 0) {
+      trailing.innerHTML = `
+        <button class="m3-icon-btn primary act-commit" aria-label="Create card">${iconReturn}</button>
+        <button class="m3-icon-btn act-clear" aria-label="Clear">${iconClose}</button>
+      `;
+      trailing.querySelector('.act-commit').addEventListener('click', () => commitQuickNote(platform));
+      trailing.querySelector('.act-clear').addEventListener('click', () => {
+        if (platform === 'win') state.winQuery = '';
+        else state.androidQuery = '';
+        input.value = '';
+        autoResizeTextarea(input);
+        input.blur();
+        renderSearchTrailing(platform);
+        renderStream(platform);
+      });
+    } else {
+      trailing.innerHTML = `
+        <button class="m3-icon-btn primary act-paste" aria-label="Paste">${iconPaste}</button>
+        <button class="m3-icon-btn act-attach" aria-label="Attach">${iconAttach}</button>
+      `;
+      trailing.querySelector('.act-paste').addEventListener('click', () => {
+        state.cards.unshift({ id: 'c' + Date.now(), type: 'text', time: '20:57', text: 'https://tailscale.com/download' });
+        render();
+        showSnack(platform, 'Pasted');
+      });
+      trailing.querySelector('.act-attach').addEventListener('click', () => {
+        state.cards.unshift({ id: 'c' + Date.now(), type: 'image', time: '20:57', svg: cleanPhotoSvg });
+        render();
+      });
+    }
+  }
+
+  function renderStream(platform) {
+    const el = document.getElementById(platform === 'win' ? 'winStream' : 'androidStream');
+    const query = (platform === 'win' ? state.winQuery : state.androidQuery).trim().toLowerCase();
+    const list = query
+      ? state.cards.filter(c => c.type === 'text' && c.text.toLowerCase().includes(query))
+      : state.cards;
+
+    el.innerHTML = '';
+    list.forEach(card => {
+      const div = document.createElement('div');
+      div.className = 'm3-card';
+      div.draggable = state.editing !== `${platform}:${card.id}`;
+
+      div.addEventListener('dragstart', e => {
+        if (state.editing === `${platform}:${card.id}`) { e.preventDefault(); return; }
+        dragSrcId = card.id;
+        div.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      div.addEventListener('dragend', () => {
+        div.classList.remove('dragging');
+        document.querySelectorAll('.m3-card.drag-over').forEach(x => x.classList.remove('drag-over'));
+      });
+      div.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (dragSrcId && dragSrcId !== card.id) div.classList.add('drag-over');
+      });
+      div.addEventListener('dragleave', () => div.classList.remove('drag-over'));
+      div.addEventListener('drop', e => {
+        e.preventDefault();
+        div.classList.remove('drag-over');
+        if (!dragSrcId || dragSrcId === card.id) return;
+        const from = state.cards.findIndex(c => c.id === dragSrcId);
+        const to = state.cards.findIndex(c => c.id === card.id);
+        if (from < 0 || to < 0) return;
+        const [moved] = state.cards.splice(from, 1);
+        state.cards.splice(to, 0, moved);
+        render();
+      });
+
+      const bodyWrap = document.createElement('div');
+      if (card.type === 'text') {
+        if (state.editing === `${platform}:${card.id}`) {
+          const ta = document.createElement('textarea');
+          ta.className = 'm3-inline-edit';
+          ta.value = card.text;
+          if (state.editingHeight) ta.style.height = state.editingHeight + 'px';
+          const autoFit = () => {
+            ta.style.height = 'auto';
+            ta.style.height = ta.scrollHeight + 'px';
+          };
+          ta.addEventListener('input', autoFit);
+          ta.addEventListener('blur', () => {
+            card.text = ta.value.trim() || card.text;
+            state.editing = null;
+            state.editingHeight = null;
+            render();
+          });
+          bodyWrap.appendChild(ta);
+          setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+        } else {
+          const p = document.createElement('div');
+          p.className = 'm3-card-text';
+          p.innerHTML = linkify(card.text);
+          p.querySelectorAll('.m3-link').forEach(a => {
+            a.addEventListener('click', e => {
+              e.preventDefault();
+              e.stopPropagation();
+              showSnack(platform, 'Open ' + a.dataset.url);
+            });
+          });
+          p.addEventListener('click', () => {
+            state.editingHeight = p.getBoundingClientRect().height;
+            state.editing = `${platform}:${card.id}`;
+            render();
+          });
+          bodyWrap.appendChild(p);
+        }
+      } else {
+        const media = document.createElement('div');
+        media.className = 'm3-card-media';
+        media.innerHTML = card.svg;
+        media.addEventListener('click', () => openLightbox(platform, card.svg));
+        bodyWrap.appendChild(media);
+      }
+
+      const primaryBtn = (card.type === 'image' && platform === 'android')
+        ? `<button class="m3-icon-btn primary act-main" aria-label="Download">${iconDownload}</button>`
+        : `<button class="m3-icon-btn primary act-main" aria-label="Copy">${iconCopy}</button>`;
+
+      const footer = document.createElement('div');
+      footer.className = 'm3-card-footer';
+      footer.innerHTML = `
+        <span class="m3-time">${card.time}</span>
+        <div class="m3-card-actions">
+          ${primaryBtn}
+          <button class="m3-icon-btn del act-del" aria-label="Delete">${iconDelete}</button>
+        </div>
+      `;
+
+      footer.querySelector('.act-main').addEventListener('click', () => {
+        if (card.type === 'image' && platform === 'android') showSnack('android', 'Saved to Downloads');
+        else showSnack(platform, 'Copied');
+      });
+      footer.querySelector('.act-del').addEventListener('click', () => {
+        state.cards = state.cards.filter(c => c.id !== card.id);
+        render();
+      });
+
+      div.appendChild(bodyWrap);
+      div.appendChild(footer);
+      el.appendChild(div);
+    });
+  }
+
+  function renderSettings(platform) {
+    const el = document.getElementById(platform === 'win' ? 'winSettings' : 'androidSettings');
+    const isLan = state.syncMode === 'lan';
+    const peersHtml = state.peers.map((p, idx) => `
+      <div class="m3-outlined-box">
+        <span>${p}</span>
+        <button class="m3-icon-btn del act-rm-peer" data-idx="${idx}" aria-label="Remove peer">${iconClose}</button>
+      </div>
+    `).join('');
+
+    el.innerHTML = `
+      <div>
+        <div class="m3-sec-head"><span class="m3-sec-label">Sync</span></div>
+        <div class="m3-segmented">
+          <button class="m3-seg-item ${isLan ? 'selected' : ''}" data-mode="lan">${isLan ? iconCheck : ''}LAN / Tailscale</button>
+          <button class="m3-seg-item ${!isLan ? 'selected' : ''}" data-mode="syncthing">${!isLan ? iconCheck : ''}Syncthing</button>
+        </div>
+      </div>
+      <div>
+        <div class="m3-sec-head">
+          <span class="m3-sec-label">${isLan ? 'Peers' : 'Folder'}</span>
+          ${isLan ? `<button class="m3-icon-btn primary act-add-peer" style="width:28px;height:28px" aria-label="Add peer">${iconAdd}</button>` : ''}
+        </div>
+        ${isLan
+          ? `<div class="peer-list">${peersHtml}</div>`
+          : `<div class="m3-outlined-box"><span>${platform === 'win' ? 'C:\\Sync\\Allium' : '/storage/emulated/0/Allium'}</span></div>`
+        }
+      </div>
+      <div>
+        <div class="m3-list-item">
+          <span>Notifications</span>
+          <button class="m3-switch ${state.notifications ? '' : 'off'}" aria-label="Notifications"></button>
+        </div>
+      </div>
+    `;
+    el.querySelectorAll('.m3-seg-item').forEach(btn => {
+      btn.addEventListener('click', () => { state.syncMode = btn.dataset.mode; render(); });
+    });
+    el.querySelectorAll('.act-rm-peer').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.peers.splice(Number(btn.dataset.idx), 1);
+        render();
+      });
+    });
+    const addPeerBtn = el.querySelector('.act-add-peer');
+    if (addPeerBtn) {
+      addPeerBtn.addEventListener('click', () => {
+        state.peers.push(`192.0.2.${30 + state.peers.length}:9527`);
+        render();
+      });
+    }
+    el.querySelector('.m3-switch').addEventListener('click', () => {
+      state.notifications = !state.notifications;
+      render();
+    });
+  }
+
+  function openLightbox(platform, svg) {
+    const lb = document.getElementById(platform === 'win' ? 'winLightbox' : 'androidLightbox');
+    lb.innerHTML = `<div class="m3-lightbox-media">${svg}</div>`;
+    lb.classList.remove('hidden');
+    lb.onclick = () => lb.classList.add('hidden');
+  }
+
+  function render() {
+    renderHeader('win');
+    renderHeader('android');
+    renderSearchTrailing('win');
+    renderSearchTrailing('android');
+
+    document.getElementById('winCompose').classList.toggle('hidden', state.winSettingsOpen);
+    document.getElementById('winStream').classList.toggle('hidden', state.winSettingsOpen);
+    document.getElementById('winSettings').classList.toggle('hidden', !state.winSettingsOpen);
+
+    document.getElementById('androidCompose').classList.toggle('hidden', state.androidSettingsOpen);
+    document.getElementById('androidStream').classList.toggle('hidden', state.androidSettingsOpen);
+    document.getElementById('androidSettings').classList.toggle('hidden', !state.androidSettingsOpen);
+
+    renderStream('win');
+    renderStream('android');
+    renderSettings('win');
+    renderSettings('android');
+  }
+
+  const winInput = document.getElementById('winInput');
+  winInput.addEventListener('input', e => {
+    state.winQuery = e.target.value;
+    autoResizeTextarea(winInput);
+    renderSearchTrailing('win');
+    renderStream('win');
+  });
+  winInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      commitQuickNote('win');
+    }
+  });
+
+  const androidInput = document.getElementById('androidInput');
+  androidInput.addEventListener('input', e => {
+    state.androidQuery = e.target.value;
+    autoResizeTextarea(androidInput);
+    renderSearchTrailing('android');
+    renderStream('android');
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
