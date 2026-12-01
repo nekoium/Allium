@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/nekoium/Allium/releases/download/v0.1.0/Allium-0.1.0-windows-x64.zip",
-            "hash": "9447f7efe2e9d9098f23858f257fa8e15018f11a4ba5dda87a37d2f97cd63eed"
+            "hash": "5b01a8fd201cd5c696b93f1cfedd38e20a7b75643e7808228474a3bf0588d5e6"
         }
     },
     "extract_dir": "Allium",

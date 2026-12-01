@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "dev.nekoium" "\0"
-            VALUE "FileDescription", "allium" "\0"
+            VALUE "CompanyName", "nekoium" "\0"
+            VALUE "FileDescription", "Allium" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "allium" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.nekoium. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 nekoium. All rights reserved." "\0"
             VALUE "OriginalFilename", "allium.exe" "\0"
-            VALUE "ProductName", "allium" "\0"
+            VALUE "ProductName", "Allium" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
