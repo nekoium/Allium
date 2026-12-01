@@ -44,5 +44,10 @@ jobs:
           $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)'
           $version = $line.Matches[0].Groups[1].Value
           if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag and package version differ' }
-          gh release create $env:RELEASE_TAG "dist/Allium-$version-windows-x64.zip" "dist/Allium-$version-windows-x64.zip.sha256" --verify-tag --generate-notes --title "Allium $version"
-          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
+          gh release view $env:RELEASE_TAG --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output "Release $env:RELEASE_TAG already exists; published assets are retained."
+          } else {
+            gh release create $env:RELEASE_TAG "dist/Allium-$version-windows-x64.zip" "dist/Allium-$version-windows-x64.zip.sha256" --verify-tag --generate-notes --title "Allium $version"
+            if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
+          }
