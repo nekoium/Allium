@@ -9,6 +9,8 @@ import android.Manifest
 import android.os.Build
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -25,28 +27,90 @@ class MainActivity : FlutterActivity() {
     private var folderResult: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private var filesChannel: MethodChannel? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getStringExtra("allium_action") != null) {
+            filesChannel?.invokeMethod("activated", intent.getStringExtra("allium_action"))
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
-            .setMethodCallHandler { call, result ->
+        filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
+        filesChannel!!.setMethodCallHandler { call, result ->
                 if (call.method == "deviceName") {
                     result.success(Build.MODEL)
                 } else if (call.method == "initNotifications") {
                     val manager = getSystemService(NotificationManager::class.java)
-                    manager.createNotificationChannel(NotificationChannel("cards", "Allium", NotificationManager.IMPORTANCE_DEFAULT))
+                    manager.createNotificationChannel(NotificationChannel("cards", "Allium", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                    })
+                    manager.createNotificationChannel(NotificationChannel("pairing", "Allium pairing", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                    })
+                    // An Activity/engine restart cannot retain an in-memory pairing session.
+                    manager.cancel(2)
                     result.success(null)
+                    intent.getStringExtra("allium_action")?.let { filesChannel?.invokeMethod("activated", it) }
                 } else if (call.method == "requestNotifications") {
                     if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9528)
                     result.success(null)
-                } else if (call.method == "notify") {
-                    val pending = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                    val notification = Notification.Builder(this, "cards").setContentTitle("Allium")
+                } else if (call.method == "notify" || call.method == "notifyPairing") {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    if (!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    val args = call.arguments as? Map<*, *>
+                    val pairing = call.method == "notifyPairing"
+                    val channel = if (pairing) "pairing" else "cards"
+                    val title = (args?.get("title") as? String ?: "Allium").take(63)
+                    val body = (args?.get("body") as? String ?: "Card received").take(255)
+                    val pending = PendingIntent.getActivity(this, if (pairing) 2 else 1,
+                        Intent(this, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            putExtra("allium_action", if (pairing) "pairing" else "open")
+                        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val publicVersion = Notification.Builder(this, channel).setContentTitle("Allium")
+                        .setContentText(if (pairing) "Pairing request" else "Card received")
+                        .setSmallIcon(R.drawable.ic_notification).build()
+                    val builder = Notification.Builder(this, channel).setContentTitle(title).setContentText(body)
+                        .setStyle(Notification.BigTextStyle().bigText(body))
                         .setSmallIcon(R.drawable.ic_notification).setContentIntent(pending).setAutoCancel(true)
-                        .setVisibility(Notification.VISIBILITY_PRIVATE).build()
-                    getSystemService(NotificationManager::class.java).notify(1, notification)
+                        .setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion)
+                    if (pairing) {
+                        builder.setTimeoutAfter(120_000)
+                        try { manager.notify(2, builder.build()) } catch (_: SecurityException) { /* Permission changed. */ }
+                        result.success(null)
+                    } else {
+                        val imagePath = args?.get("imagePath") as? String
+                        io.execute {
+                            val bitmap = try {
+                                val root = File(filesDir, "Allium/images").canonicalFile
+                                val image = imagePath?.let { File(it).canonicalFile }
+                                if (image != null && image.path.startsWith(root.path + File.separator) &&
+                                    image.isFile && image.length() <= 20 * 1024 * 1024) {
+                                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                    BitmapFactory.decodeFile(image.path, bounds)
+                                    var sample = 1
+                                    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
+                                    BitmapFactory.decodeFile(image.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                                } else null
+                            } catch (_: Exception) { null }
+                            if (bitmap != null) builder.setStyle(Notification.BigPictureStyle().bigPicture(bitmap).setSummaryText(body))
+                            main.post {
+                                try { manager.notify(1, builder.build()) } catch (_: SecurityException) { /* Permission changed. */ }
+                                finally { bitmap?.recycle() }
+                                result.success(null)
+                            }
+                        }
+                    }
+                } else if (call.method == "clearPairingNotification") {
+                    getSystemService(NotificationManager::class.java).cancel(2)
                     result.success(null)
                 } else if (call.method == "chooseFolder") {
                     if (folderResult != null) { result.error("busy", "Folder picker is open", null); return@setMethodCallHandler }

@@ -13,6 +13,7 @@ dependencies:
   path: ^1.9.1
   path_provider: ^2.1.6
   crypto: ^3.0.8
+  characters: ^1.4.1
   uuid: ^4.6.0
   window_manager: 0.5.1
   hotkey_manager: 0.2.3

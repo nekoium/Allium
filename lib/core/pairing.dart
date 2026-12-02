@@ -151,7 +151,8 @@ class PairingService extends ChangeNotifier {
   DeviceInfo? self;
   final Map<String, (DeviceInfo, DateTime)> _nearby = {};
   final List<RawDatagramSocket> _sockets = [];
-  Timer? _timer;
+  Timer? _timer, _maintenance;
+  bool running = false;
   PairingSession? _session;
   bool discovering = false, _connecting = false, _closed = false;
   int _attempt = 0, _discoveryGeneration = 0, _beats = 0;
@@ -179,6 +180,52 @@ class PairingService extends ChangeNotifier {
     if (_closed) return;
     _port = port;
     _name = name;
+    if (running) {
+      await _updateSelf();
+      return;
+    }
+    running = true;
+    final generation = ++_discoveryGeneration;
+    try {
+      await _updateSelf();
+      if (!running || _closed || generation != _discoveryGeneration) return;
+      final receiver = await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        discoveryPort,
+        reuseAddress: true,
+      );
+      if (!running || _closed || generation != _discoveryGeneration) {
+        receiver.close();
+        return;
+      }
+      _listen(receiver);
+      await _refreshSockets(generation);
+      if (!running || _closed || generation != _discoveryGeneration) return;
+      _maintenance = Timer.periodic(const Duration(seconds: 3), (_) {
+        _expireSession();
+        _nearby.removeWhere(
+          (_, entry) =>
+              clock().difference(entry.$2) >= const Duration(seconds: 12),
+        );
+        if (++_beats % 5 == 0) {
+          unawaited(
+            _refreshSockets(generation).catchError((Object error) {
+              if (!_closed) onError(error);
+            }),
+          );
+        }
+        notifyListeners();
+      });
+    } catch (_) {
+      if (generation == _discoveryGeneration) await stop();
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _updateSelf() async {
+    final generation = _discoveryGeneration;
+    final name = _name!, port = _port!;
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
@@ -189,7 +236,7 @@ class PairingService extends ChangeNotifier {
         .toSet()
         .take(16)
         .toList();
-    if (_closed) return;
+    if (_closed || generation != _discoveryGeneration) return;
     self = ips.isEmpty ? null : DeviceInfo(store.deviceId, name, ips, port);
     notifyListeners();
   }
@@ -197,64 +244,46 @@ class PairingService extends ChangeNotifier {
   Future<void> setDiscovering(bool value) async {
     if (_closed || discovering == value) return;
     discovering = value;
-    final generation = ++_discoveryGeneration;
     _timer?.cancel();
+    _timer = null;
+    _nearby.clear();
+    if (value && running) {
+      _announce();
+      _timer = Timer.periodic(const Duration(seconds: 3), (_) => _announce());
+    }
+    notifyListeners();
+  }
+
+  void _expireSession() {
+    if (_session != null && !clock().isBefore(_session!.expires)) {
+      _session = null;
+      _attempt++;
+      _connecting = false;
+    }
+  }
+
+  Future<void> stop() async {
+    running = false;
+    discovering = false;
+    ++_discoveryGeneration;
+    _timer?.cancel();
+    _maintenance?.cancel();
     for (final socket in _sockets) {
       socket.close();
     }
     _sockets.clear();
     _nearby.clear();
-    if (!value) {
-      await cancel();
-      notifyListeners();
-      return;
-    }
-    try {
-      final receiver = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
-        discoveryPort,
-        reuseAddress: true,
-      );
-      if (!discovering || _closed || generation != _discoveryGeneration) {
-        receiver.close();
-        return;
-      }
-      _listen(receiver);
-      await _refreshSockets(generation);
-      if (generation != _discoveryGeneration || _closed) return;
-      _announce();
-      _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-        _announce();
-        if (++_beats % 5 == 0) {
-          unawaited(
-            _refreshSockets(generation).catchError((Object error) {
-              if (!_closed) onError(error);
-            }),
-          );
-        }
-        _nearby.removeWhere(
-          (_, entry) =>
-              clock().difference(entry.$2) >= const Duration(seconds: 12),
-        );
-        if (_session != null && !clock().isBefore(_session!.expires)) {
-          _session = null;
-          _attempt++;
-          _connecting = false;
-        }
-        notifyListeners();
-      });
-    } catch (error) {
-      onError(error);
-    }
-    notifyListeners();
+    self = null;
+    await cancel();
+    if (!_closed) notifyListeners();
   }
 
   Future<void> _refreshSockets(int generation) async {
     if (_refreshing || _port == null || _name == null) return;
     _refreshing = true;
     try {
-      await start(_port!, _name!);
-      if (!discovering || _closed || generation != _discoveryGeneration) return;
+      await _updateSelf();
+      if (!running || _closed || generation != _discoveryGeneration) return;
       final ips = self?.ips ?? <String>[];
       for (final socket in _sockets.skip(1).toList()) {
         if (!ips.contains(socket.address.address)) {
@@ -267,7 +296,7 @@ class PairingService extends ChangeNotifier {
         if (_sockets.any((socket) => socket.address.address == ip)) continue;
         try {
           final sender = await RawDatagramSocket.bind(ip, 0);
-          if (!discovering || _closed || generation != _discoveryGeneration) {
+          if (!running || _closed || generation != _discoveryGeneration) {
             sender.close();
             return;
           }
@@ -293,7 +322,7 @@ class PairingService extends ChangeNotifier {
             if (packet!.data.length > 8192) continue;
             final data = jsonDecode(utf8.decode(packet.data));
             final device = acceptAnnouncement(data);
-            if (device != null && data['type'] == 'hello') {
+            if (device != null && self != null && data['type'] == 'hello') {
               socket.send(_announcement('reply'), packet.address, packet.port);
             }
           } catch (_) {
@@ -302,13 +331,13 @@ class PairingService extends ChangeNotifier {
         }
       },
       onError: (Object error) {
-        if (!_closed && discovering) onError(error);
+        if (!_closed && running) onError(error);
       },
     );
   }
 
   DeviceInfo? acceptAnnouncement(dynamic data) {
-    if (!discovering ||
+    if (!running ||
         data is! Map ||
         data['allium'] != 1 ||
         !['hello', 'reply'].contains(data['type'])) {
@@ -316,9 +345,11 @@ class PairingService extends ChangeNotifier {
     }
     final device = DeviceInfo.fromJson(data['device']);
     if (device.id == store.deviceId || isPaired(device)) return null;
-    if (_nearby.length >= 64 && !_nearby.containsKey(device.id)) return null;
-    _nearby[device.id] = (device, clock());
-    notifyListeners();
+    if (discovering) {
+      if (_nearby.length >= 64 && !_nearby.containsKey(device.id)) return null;
+      _nearby[device.id] = (device, clock());
+      notifyListeners();
+    }
     return device;
   }
 
@@ -343,8 +374,8 @@ class PairingService extends ChangeNotifier {
   String _secret() =>
       base64Url.encode(List.generate(24, (_) => Random.secure().nextInt(256)));
   void _ready() {
-    if (self == null || !discovering || _closed) {
-      throw const FormatException('Open LAN Settings on both devices');
+    if (self == null || !running || _closed) {
+      throw const FormatException('LAN pairing is unavailable');
     }
     if (store.config.peers.length >= 64) {
       throw const FormatException('Too many peers');
@@ -387,6 +418,7 @@ class PairingService extends ChangeNotifier {
       result = {'device': self!.toJson(), 'key': store.config.key};
     } else if (route == '/v1/pair/request') {
       _ready();
+      _expireSession();
       if (busy) {
         request.response.statusCode = HttpStatus.conflict;
         return;
@@ -624,7 +656,7 @@ class PairingService extends ChangeNotifier {
   }
 
   Future<void> close() async {
-    await setDiscovering(false);
+    await stop();
     _closed = true;
     dispose();
   }

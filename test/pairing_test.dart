@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,6 +33,7 @@ void main() {
     await server.start(address: InternetAddress.loopbackIPv4, port: 0);
     servers.add(server);
     pairing.self = DeviceInfo(store.deviceId, name, ['127.0.0.1'], server.port);
+    pairing.running = true;
     pairing.discovering = true;
     return pairing;
   }
@@ -268,6 +270,84 @@ void main() {
     expect(a.store.config.peers, hasLength(1));
     expect(b.store.config.peers, hasLength(1));
   });
+
+  test(
+    'passive peer accepts pairing and scan changes do not cancel confirmation',
+    () async {
+      final a = await device('Desktop'), b = await device('Phone');
+      await b.setDiscovering(false);
+      final exchange = a.pair(b.self!);
+      await pending(a, b);
+      expect(b.discovering, isFalse);
+      expect(
+        a.pending!.code(a.store.deviceId),
+        b.pending!.code(b.store.deviceId),
+      );
+      await a.setDiscovering(false);
+      expect(a.pending, isNotNull);
+      expect(b.pending, isNotNull);
+      b.allow();
+      await exchange;
+      expect(a.store.config.peers.single.id, b.store.deviceId);
+      expect(b.store.config.peers.single.id, a.store.deviceId);
+    },
+  );
+
+  test(
+    'passive UDP replies without scanning and expires requests independently',
+    () async {
+      final a = await device('Desktop'), b = await device('Phone');
+      a.running = false;
+      a.discovering = false;
+      await a.start(servers.first.port, 'Desktop');
+      expect(a.running, isTrue);
+      expect(a.discovering, isFalse);
+      final socket = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(socket.close);
+      final reply = Completer<Datagram>();
+      final subscription = socket.listen((event) {
+        if (event == RawSocketEvent.read) {
+          final packet = socket.receive();
+          if (packet != null && !reply.isCompleted) reply.complete(packet);
+        }
+      });
+      addTearDown(subscription.cancel);
+      socket.send(
+        utf8.encode(
+          jsonEncode({
+            'allium': 1,
+            'type': 'hello',
+            'device': b.self!.toJson(),
+          }),
+        ),
+        InternetAddress.loopbackIPv4,
+        discoveryPort,
+      );
+      final received = await reply.future.timeout(const Duration(seconds: 2));
+      final packet = jsonDecode(utf8.decode(received.data));
+      expect(packet['type'], 'reply');
+      expect(packet['device']['id'], a.store.deviceId);
+      expect(a.nearby, isEmpty);
+      final response = await post(
+        DeviceInfo(a.store.deviceId, 'Desktop', [
+          '127.0.0.1',
+        ], servers.first.port),
+        'request',
+        {'device': b.self!.toJson(), 'token': 'x' * 32},
+      );
+      expect(response.$1, 200);
+      expect(a.pending, isNotNull);
+      now = now.add(const Duration(minutes: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 3100));
+      expect(a.pending, isNull);
+      await a.stop();
+      expect(a.running, isFalse);
+      expect(a.self, isNull);
+    },
+  );
 
   test(
     'sync retries reachable candidate IP and port binding falls back',

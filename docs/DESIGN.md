@@ -40,7 +40,7 @@ Dragging a card changes its timestamp to fit its new position: slightly newer th
 
 ### Notifications
 
-Newly received cards trigger a system notification. Notifications are enabled by default and can be disabled in Settings.
+Newly received cards trigger a system notification with a concise text/link preview or an image label. Rapid arrivals are combined; Android can show an image thumbnail and uses a generic lockscreen preview. Card notifications are enabled by default and can be disabled in Settings. Incoming pairing requests use separate notifications that open the app's six-digit code confirmation without automatically approving.
 
 ## Visual language: Material 3, Plum & Lilac
 

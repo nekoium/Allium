@@ -10,6 +10,8 @@
 
 #include "win32_window.h"
 
+constexpr UINT kAlliumActivateMessage = WM_APP + 43;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -30,6 +32,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  bool native_ready_ = false;
+  bool activation_pending_ = false;
+  bool pairing_balloon_ = false;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> native_channel_;
 };
 

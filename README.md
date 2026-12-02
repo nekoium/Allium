@@ -12,7 +12,7 @@ Allium is a local-first temporary inbox for Windows and Android. Text and images
 
 Download [Allium 0.1.0](https://github.com/nekoium/Allium/releases/tag/v0.1.0), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
 
-Allium stays in the notification area. Press **Ctrl+Shift+Space** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open.
+Allium stays in the notification area. Press **Ctrl+Shift+Space** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again restores the existing window and shows a brief informational message.
 
 Android support is available in source for Android 10 / API 29 or later. This release distributes Windows only; the Android debug build is development validation, not a signed production release.
 
@@ -61,13 +61,13 @@ Cards are newest first. Editing keeps the original expiry time. Dragging a card 
 
 Open Settings and choose a sync mode on each device.
 
-For **LAN / Tailscale**, leave the default port **9527**, or enter another port and submit it. On the receiving device, click **Key** to copy its pairing key. On the other device, add a peer with the receiver's reachable address and key. Add the reverse peer as well for regular sync in both directions, and repeat for additional devices. Allow Allium through Windows Firewall on the network you intend to use.
+For **LAN / Tailscale**, open **Nearby** on the device initiating pairing and click **Pair** beside the other device. Compare the six-digit codes on both devices, then click **Allow** on the receiver; both peers are saved automatically. The receiver can stay on its main screen or hidden in the Windows tray. Incoming requests appear above the main content; a hidden peer also receives a notification that opens the confirmation. Android can scan the other device's **Show QR** code as an alternative. HTTP prefers port **9527** and advertises an available fallback if needed; discovery uses UDP **9528**. Allow Allium through Windows Firewall on the network you intend to use. Nearby discovery uses local broadcasts, so routed Tailscale peers may need QR pairing instead.
 
 LAN HTTP is unencrypted and should be used only on trusted networks. Tailscale provides encrypted transport between devices across networks. Pairing keys grant access to cards and images; share them only with your own peers and keep the server off the public internet.
 
 For **Syncthing**, choose a dedicated folder on each device and configure Syncthing separately to sync those folders. Allium exchanges `cards`, `images`, and device-keyed `config.json` with that folder; the configuration contains pairing keys and peer addresses. On Android, grant access through the system folder picker. Syncthing is a separate application and is not bundled.
 
-Offline cards remain local and sync when devices reconnect. Android sync resumes when the app returns to the foreground; continuous background delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings.
+Offline cards remain local and sync when devices reconnect. Windows continues responding while hidden in the tray. Android remains discoverable on any foreground screen and can respond in the background while its process and network are available; there is no persistent foreground service, so continuous background delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings. They combine rapid arrivals and include a short text/link preview or an image label; Android can include an image thumbnail and uses a generic lockscreen preview. Pairing requests use separate notifications and still require code confirmation.
 
 ## Data and privacy
 

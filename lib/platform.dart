@@ -11,6 +11,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/model.dart';
+import 'core/notifications.dart';
 import 'core/store.dart';
 import 'core/sync.dart';
 
@@ -20,13 +21,22 @@ class PlatformServices with WindowListener, TrayListener {
   PlatformServices(this.store);
   final CardStore store;
   final errors = StreamController<Object>.broadcast();
+  final events = StreamController<String>.broadcast();
   StreamSubscription<List<SharedMediaFile>>? _sharing;
-  StreamSubscription<CardRecord>? _received;
+  DateTime _keepVisibleUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool pairingPrompt = false;
   bool modal = false;
   bool _notifierReady = false;
   bool _desktopReady = false;
 
   Future<void> initialize() async {
+    native.setMethodCallHandler((call) async {
+      if (call.method == 'activated') {
+        _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
+        if (Platform.isWindows) await show();
+        events.add(call.arguments as String? ?? 'open');
+      }
+    });
     if (Platform.isWindows) {
       await windowManager.ensureInitialized();
       _desktopReady = true;
@@ -79,9 +89,6 @@ class PlatformServices with WindowListener, TrayListener {
     } catch (e) {
       errors.add(e);
     }
-    _received = store.received.stream.listen((_) {
-      unawaited(_notify());
-    });
     if (Platform.isAndroid) {
       _sharing = ReceiveSharingIntent.instance.getMediaStream().listen((media) {
         unawaited(_consumeShare(media));
@@ -108,12 +115,55 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
-  Future<void> _notify() async {
+  Future<void> notifyCards(CardNotification notification) async {
     if (!store.config.notifications || !_notifierReady) return;
+    final card = notification.card;
     try {
-      await native.invokeMethod<void>('notify');
+      String? imagePath;
+      if (card.image != null) {
+        final file = store.imageFile(card.image!);
+        if (await file.exists()) {
+          final root = await file.parent.resolveSymbolicLinks();
+          final path = await file.resolveSymbolicLinks();
+          if (path.startsWith('$root${Platform.pathSeparator}')) {
+            imagePath = path;
+          }
+        }
+      }
+      await native.invokeMethod<void>('notify', {
+        'title': 'Allium',
+        'body': notification.body,
+        'kind': card.kind,
+        'cardId': card.id,
+        'imagePath': ?imagePath,
+      });
     } catch (e) {
       errors.add(e);
+    }
+  }
+
+  Future<void> notifyPairing(String name) async {
+    if (!_notifierReady) return;
+    try {
+      if (Platform.isWindows &&
+          await windowManager.isVisible() &&
+          await windowManager.isFocused()) {
+        return;
+      }
+      await native.invokeMethod<void>('notifyPairing', {
+        'title': 'Pair with Allium',
+        'body': notificationText(
+          '$name wants to pair · Open Allium to compare codes',
+        ),
+      });
+    } catch (e) {
+      errors.add(e);
+    }
+  }
+
+  Future<void> clearPairingNotification() async {
+    if (_notifierReady) {
+      await native.invokeMethod<void>('clearPairingNotification');
     }
   }
 
@@ -211,6 +261,8 @@ class PlatformServices with WindowListener, TrayListener {
       ? AndroidSyncFolder(path)
       : DirectorySyncFolder(Directory(path));
   Future<void> show() async {
+    _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
+    if (await windowManager.isMinimized()) await windowManager.restore();
     await windowManager.show();
     await windowManager.focus();
   }
@@ -225,7 +277,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   @override
   void onWindowBlur() {
-    if (!modal) unawaited(windowManager.hide());
+    if (!modal && !pairingPrompt && DateTime.now().isAfter(_keepVisibleUntil)) {
+      unawaited(windowManager.hide());
+    }
   }
 
   @override
@@ -254,13 +308,14 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> dispose() async {
     await _sharing?.cancel();
-    await _received?.cancel();
+    native.setMethodCallHandler(null);
     if (_desktopReady) {
       windowManager.removeListener(this);
       trayManager.removeListener(this);
       await hotKeyManager.unregisterAll();
       await trayManager.destroy();
     }
+    await events.close();
     await errors.close();
   }
 }

@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'core/model.dart';
+import 'core/notifications.dart';
 import 'core/pairing.dart';
 import 'core/store.dart';
 import 'core/sync.dart';
@@ -17,8 +20,25 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final errors = StreamController<Object>.broadcast();
   late final pairing = PairingService(store, onError: errors.add);
   bool _settingsVisible = false, _active = true;
+  String? _notifiedPairing;
+  late final _notifications = NotificationBatcher((batch) {
+    unawaited(run(() => platform.notifyCards(batch)));
+  });
+
   void _pairingChanged() {
-    if (!_closed) notifyListeners();
+    if (_closed) return;
+    final pending = pairing.pending;
+    platform.pairingPrompt = pending != null;
+    if (pending?.incoming == true && _notifiedPairing != pending!.token) {
+      _notifiedPairing = pending.token;
+      if (Platform.isWindows || !_active) {
+        unawaited(run(() => platform.notifyPairing(pending.peer.name)));
+      }
+    } else if (pending == null && _notifiedPairing != null) {
+      _notifiedPairing = null;
+      unawaited(run(platform.clearPairingNotification));
+    }
+    notifyListeners();
   }
 
   void setSettingsVisible(bool value) {
@@ -44,11 +64,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void>? _configuration;
   Timer? _timer;
   StreamSubscription<void>? _changes;
+  StreamSubscription<CardRecord>? _received;
   StreamSubscription<Object>? _platformErrors;
   bool _busy = false, _closed = false;
   String? _reportedFolderError;
 
   Future<void> start() async {
+    _received = store.received.stream.listen(_notifications.add);
     _changes = store.changes.stream.listen((_) {
       notifyListeners();
       if (!_busy) unawaited(tick());
@@ -72,14 +94,19 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _configureSync() async {
     if (_closed) return;
-    await pairing.setDiscovering(false);
+    await pairing.stop();
     await _lan?.close();
     _lan = null;
     await store.saveConfig();
     if (store.config.mode == 'lan') {
       try {
-        _lan = PeerSync(store)..pairingHandler = pairing.handle;
-        await _lan!.start();
+        final lan = PeerSync(store)..pairingHandler = pairing.handle;
+        await lan.start();
+        if (_closed) {
+          await lan.close();
+          return;
+        }
+        _lan = lan;
         await _updateDiscovery();
       } catch (e) {
         errors.add(e);
@@ -128,6 +155,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _closed = true;
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _notifications.close();
+    await _received?.cancel();
     await _changes?.cancel();
     await _platformErrors?.cancel();
     if (_configuration != null) await _configuration;

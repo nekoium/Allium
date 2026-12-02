@@ -89,44 +89,6 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
-  Widget _confirmation(PairingSession session) {
-    final pairing = app.pairing;
-    final code = session.code(app.store.deviceId);
-    return _inline([
-      _identity(session.peer.name, session.peer.displayAddresses),
-      const SizedBox(height: 16),
-      Center(
-        child: Text(
-          code,
-          semanticsLabel: 'Verification code $code',
-          style: const TextStyle(fontSize: 28, letterSpacing: 3, color: plum),
-        ),
-      ),
-      const SizedBox(height: 12),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (session.allowed) ...[
-            const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const Spacer(),
-          ],
-          TextButton(
-            onPressed: () => app.run(pairing.cancel),
-            child: Text(session.incoming ? 'Reject' : 'Cancel'),
-          ),
-          if (session.incoming)
-            TextButton(
-              onPressed: session.allowed ? null : pairing.allow,
-              child: const Text('Allow'),
-            ),
-        ],
-      ),
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final config = app.store.config;
@@ -229,7 +191,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ]),
-          if (pending != null) _confirmation(pending),
           if (pairing.busy && pending == null)
             const Padding(
               padding: EdgeInsets.all(12),

@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:allium/controller.dart';
+import 'package:allium/core/sync.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/core/pairing.dart';
 import 'package:allium/core/model.dart';
@@ -13,6 +15,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
+
+class _RealHttpOverrides extends HttpOverrides {}
 
 void main() {
   late Directory directory;
@@ -65,6 +69,19 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('repeat launch feedback is an informational snackbar', (
+    tester,
+  ) async {
+    app = AppController(store, PlatformServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app));
+    app.platform.events.add('alreadyRunning');
+    await tester.pump();
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Allium is already running'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final (width, platform) in [
     (320.0, TargetPlatform.windows),
@@ -152,6 +169,7 @@ void main() {
       tester.view.physicalSize = const Size(320, 640);
       addTearDown(tester.view.reset);
       app = AppController(store, PlatformServices(store));
+      app.pairing.running = true;
       app.pairing.discovering = true;
       final phone = DeviceInfo(
         const Uuid().v4(),
@@ -186,6 +204,62 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'incoming pairing shows code and Allow on main screen without Settings',
+    (tester) async {
+      app = AppController(store, PlatformServices(store));
+      app.pairing.running = true;
+      app.pairing.self = DeviceInfo(store.deviceId, 'Desktop', [
+        '127.0.0.1',
+      ], 9527);
+      final peer = DeviceInfo(const Uuid().v4(), 'Phone', ['127.0.0.1'], 12345);
+      final server = PeerSync(store)..pairingHandler = app.pairing.handle;
+      await tester.pumpWidget(AlliumApp(controller: app));
+      await tester.runAsync(() async {
+        await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+        final client = HttpOverrides.runWithHttpOverrides(
+          () => HttpClient(),
+          _RealHttpOverrides(),
+        );
+        try {
+          final request = await client.postUrl(
+            Uri.parse('http://127.0.0.1:${server.port}/v1/pair/request'),
+          );
+          request.write(
+            jsonEncode({'device': peer.toJson(), 'token': 'x' * 32}),
+          );
+          final response = await request.close();
+          await response.drain<void>();
+          expect(response.statusCode, 200);
+        } finally {
+          client.close(force: true);
+          await server.close();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(app.pairing.discovering, isFalse);
+      expect(find.text('Peers'), findsNothing);
+      expect(find.text('Pair with Phone'), findsOneWidget);
+      expect(
+        find.text(app.pairing.pending!.code(store.deviceId)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Allow'));
+      await tester.pump();
+      expect(app.pairing.pending!.allowed, isTrue);
+      expect(store.config.peers, isEmpty);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Pair with Phone'), findsOneWidget);
+      expect(find.text('Allow'), findsOneWidget);
+      await tester.tap(find.text('Reject'));
+      await tester.pump();
+      expect(app.pairing.pending, isNull);
+      expect(find.text('Pair with Phone'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -34,6 +34,7 @@ class _InboxPageState extends State<InboxPage> {
   final query = TextEditingController();
   final searchFocus = FocusNode();
   StreamSubscription<Object>? errors;
+  StreamSubscription<String>? events;
   bool settings = false;
   AppController get app => widget.controller;
   @override
@@ -41,6 +42,13 @@ class _InboxPageState extends State<InboxPage> {
     super.initState();
     app.addListener(_refresh);
     errors = app.errors.stream.listen(_error);
+    events = app.platform.events.stream.listen((event) {
+      if (mounted && event == 'alreadyRunning') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Allium is already running')),
+        );
+      }
+    });
     query.addListener(_refresh);
     HardwareKeyboard.instance.addHandler(_key);
   }
@@ -93,6 +101,7 @@ class _InboxPageState extends State<InboxPage> {
     app.removeListener(_refresh);
     app.setSettingsVisible(false);
     unawaited(errors?.cancel());
+    unawaited(events?.cancel());
     query.removeListener(_refresh);
     query.dispose();
     searchFocus.dispose();
@@ -283,12 +292,77 @@ class _InboxPageState extends State<InboxPage> {
     );
   }
 
+  Widget _pairingPrompt() {
+    final pairing = app.pairing;
+    final session = pairing.pending!;
+    final code = session.code(app.store.deviceId);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Pair with ${session.peer.name}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: Text(
+              code,
+              semanticsLabel: 'Verification code $code',
+              style: const TextStyle(
+                fontSize: 28,
+                letterSpacing: 3,
+                color: plum,
+              ),
+            ),
+          ),
+          const Center(
+            child: Text(
+              'Compare codes on both devices',
+              style: TextStyle(fontSize: 12, color: secondary),
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (session.allowed)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              TextButton(
+                onPressed: () => app.run(pairing.cancel),
+                child: Text(session.incoming ? 'Reject' : 'Cancel'),
+              ),
+              if (session.incoming)
+                TextButton(
+                  onPressed: session.allowed ? null : pairing.allow,
+                  child: const Text('Allow'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
       child: Column(
         children: [
           _header(),
+          if (app.pairing.pending != null) _pairingPrompt(),
           if (!settings) _search(),
           Expanded(child: settings ? SettingsPage(controller: app) : _stream()),
         ],
