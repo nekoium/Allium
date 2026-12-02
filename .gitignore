@@ -8,6 +8,10 @@ dist/
 build/
 android/.gradle/
 android/local.properties
+key.properties
+*.p12
+*.jks
+*.keystore
 *.iml
 .idea/
 windows/flutter/ephemeral/

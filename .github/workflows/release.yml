@@ -1,7 +1,8 @@
-name: Windows release
+name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -11,8 +12,6 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Set up Flutter
@@ -34,20 +33,85 @@ jobs:
       - name: Package Windows x64
         shell: pwsh
         run: ./tools/Package.ps1 -Flutter "$PWD/.tools/flutter/bin/flutter.bat"
-      - name: Publish tagged release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release
+          path: dist/Allium-*-windows-x64.zip*
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set up Flutter and Android SDK
+        run: |
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          echo "$PWD/.tools/flutter/bin" >> "$GITHUB_PATH"
+          .tools/flutter/bin/flutter --version
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          .tools/flutter/bin/flutter pub get
+      - name: Build and verify signed Android APK
+        env:
+          ALLIUM_SIGNING_STORE_BASE64: ${{ secrets.ALLIUM_SIGNING_STORE_BASE64 }}
+          ALLIUM_SIGNING_STORE_PASSWORD: ${{ secrets.ALLIUM_SIGNING_STORE_PASSWORD }}
+          ALLIUM_SIGNING_KEY_ALIAS: ${{ secrets.ALLIUM_SIGNING_KEY_ALIAS }}
+          ALLIUM_SIGNING_KEY_PASSWORD: ${{ secrets.ALLIUM_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ALLIUM_SIGNING_STORE_BASE64 ALLIUM_SIGNING_STORE_PASSWORD ALLIUM_SIGNING_KEY_ALIAS ALLIUM_SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "$name is required" >&2; exit 1; fi
+          done
+          export ALLIUM_SIGNING_STORE_FILE="$RUNNER_TEMP/allium-release.p12"
+          trap 'rm -f "$ALLIUM_SIGNING_STORE_FILE"' EXIT
+          umask 077
+          printf '%s' "$ALLIUM_SIGNING_STORE_BASE64" | base64 --decode > "$ALLIUM_SIGNING_STORE_FILE"
+          flutter build apk --release --no-pub
+          version=$(awk '/^version:/ {split($2, v, "+"); print v[1]}' pubspec.yaml)
+          mkdir -p dist
+          apk="dist/Allium-$version-android.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/allium-apk-verification.txt"
+          expected=$(keytool -exportcert -keystore "$ALLIUM_SIGNING_STORE_FILE" -alias "$ALLIUM_SIGNING_KEY_ALIAS" -storepass:env ALLIUM_SIGNING_STORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/allium-apk-verification.txt")
+          test "$actual" = "$expected"
+          (cd dist && sha256sum "Allium-$version-android.apk" > "Allium-$version-android.apk.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-release
+          path: dist/Allium-*-android.apk*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: '*-release'
+          merge-multiple: true
+          path: dist
+      - name: Publish tagged release without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)'
-          $version = $line.Matches[0].Groups[1].Value
-          if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag and package version differ' }
-          gh release view $env:RELEASE_TAG --json tagName *> $null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Output "Release $env:RELEASE_TAG already exists; published assets are retained."
-          } else {
-            gh release create $env:RELEASE_TAG "dist/Allium-$version-windows-x64.zip" "dist/Allium-$version-windows-x64.zip.sha256" --verify-tag --generate-notes --title "Allium $version"
-            if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
-          }
+          set -euo pipefail
+          version=$(awk '/^version:/ {split($2, v, "+"); print v[1]}' pubspec.yaml)
+          test "$RELEASE_TAG" = "v$version"
+          if ! gh release view "$RELEASE_TAG" --json tagName > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "Allium $version"
+          fi
+          existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          for asset in dist/*; do
+            if ! printf '%s\n' "$existing" | grep -Fxq "$(basename "$asset")"; then
+              gh release upload "$RELEASE_TAG" "$asset"
+            fi
+          done

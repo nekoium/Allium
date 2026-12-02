@@ -4,6 +4,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseStoreFile = System.getenv("ALLIUM_SIGNING_STORE_FILE")
+val releaseStorePassword = System.getenv("ALLIUM_SIGNING_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("ALLIUM_SIGNING_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("ALLIUM_SIGNING_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "dev.nekoium.allium"
     compileSdk = 37
@@ -30,11 +38,32 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+}
+
+// Refuse unsigned releases without requiring private credentials for local debug builds.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasReleaseSigning) {
+            "Release signing requires ALLIUM_SIGNING_STORE_FILE, ALLIUM_SIGNING_STORE_PASSWORD, " +
+                "ALLIUM_SIGNING_KEY_ALIAS and ALLIUM_SIGNING_KEY_PASSWORD. Use a debug build for development."
         }
     }
 }
