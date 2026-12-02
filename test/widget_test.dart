@@ -12,6 +12,8 @@ import 'package:allium/ui/app.dart';
 import 'package:allium/ui/settings.dart';
 import 'package:allium/ui/theme.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
@@ -66,6 +68,193 @@ void main() {
       expect(find.text('Peers'), findsOneWidget);
       expect(find.text('Notifications'), findsOneWidget);
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Windows keyboard traversal enters the composer editor directly',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      app = AppController(store, PlatformServices(store));
+      await tester.pumpWidget(AlliumApp(controller: app));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.focusNode!.hasPrimaryFocus, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Windows composer Enter submits after typing', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    app = AppController(store, PlatformServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    tester.testTextInput.enterText('keyboard note');
+    await tester.pump();
+    // Rebuilds while editing must not introduce a separate focus stop.
+    final controller = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!;
+    expect(
+      tester
+          .widget<TextField>(find.byType(TextField))
+          .focusNode!
+          .hasPrimaryFocus,
+      isTrue,
+    );
+    await tester.runAsync(() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    await tester.pumpAndSettle();
+    expect(store.cards.map((card) => card.text), ['keyboard note']);
+    expect(controller.text, '');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Windows composer deletes and moves the caret after typing', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    app = AppController(store, PlatformServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app));
+    final field = find.byType(TextField);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    tester.testTextInput.enterText('abcd');
+    await tester.pump();
+    final controller = tester.widget<TextField>(field).controller!;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(controller.selection.baseOffset, 3);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(controller.text, 'abd');
+    expect(controller.selection.baseOffset, 2);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(controller.text, 'ab');
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(controller.selection.baseOffset, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.selection.baseOffset, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pump();
+    expect(controller.selection.baseOffset, 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Windows Shift+Enter is left to multiline text input', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    app = AppController(store, PlatformServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app));
+    await tester.enterText(find.byType(TextField), 'first');
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.keyboardType, TextInputType.multiline);
+    expect(field.textInputAction, TextInputAction.newline);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final handled = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(handled, isFalse);
+    // The Windows text-input plugin, not a raw key event, supplies the newline.
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'first\n',
+        selection: TextSelection.collapsed(offset: 6),
+      ),
+    );
+    await tester.pump();
+    expect(field.controller!.text, 'first\n');
+    expect(field.focusNode!.hasPrimaryFocus, isTrue);
+    expect(store.cards, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Windows Enter does not submit an active IME composition', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    app = AppController(store, PlatformServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app));
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '拼音',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(store.cards, isEmpty);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '拼音',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Windows composer pointer selection and vertical navigation survive typing',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      app = AppController(store, PlatformServices(store));
+      await tester.pumpWidget(AlliumApp(controller: app));
+      await tester.enterText(find.byType(TextField), 'abcd\nabcd');
+      await tester.pump();
+      final controller = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!;
+      final editable = tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .renderEditable;
+      Offset caret(int offset) => editable.localToGlobal(
+        editable.getLocalRectForCaret(TextPosition(offset: offset)).center,
+      );
+      await tester.tapAt(caret(1), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(controller.selection.baseOffset, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(controller.selection.baseOffset, 6);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(controller.selection.baseOffset, 1);
+      await tester.pump(const Duration(milliseconds: 500));
+      final gesture = await tester.startGesture(
+        caret(1),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(caret(3));
+      await gesture.up();
+      await tester.pump();
+      expect(controller.selection.start, 1);
+      expect(controller.selection.end, 3);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pump();
+      expect(controller.text, 'ad\nabcd');
       await tester.pumpWidget(const SizedBox());
     },
   );

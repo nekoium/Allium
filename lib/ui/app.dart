@@ -172,6 +172,8 @@ class _InboxPageState extends State<InboxPage> {
             const SizedBox(width: 8),
             Expanded(
               child: Focus(
+                // Only the editor should receive focus, not its key-handler wrapper.
+                canRequestFocus: false,
                 onKeyEvent: (_, event) {
                   if (Platform.isWindows &&
                       event is KeyDownEvent &&
