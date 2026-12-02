@@ -52,7 +52,8 @@ jobs:
           git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
           echo "$PWD/.tools/flutter/bin" >> "$GITHUB_PATH"
           .tools/flutter/bin/flutter --version
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;36.0.0'
           .tools/flutter/bin/flutter pub get
       - name: Build and verify signed Android APK
         env:
