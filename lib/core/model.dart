@@ -144,16 +144,42 @@ String imageExtension(List<int> bytes) {
 }
 
 class Peer {
-  Peer(String address, this.key) : address = normalizeAddress(address) {
-    if (!RegExp(r'^[A-Za-z0-9_-]{24,128}$').hasMatch(key)) {
-      throw const FormatException('Invalid pairing key');
+  Peer(String address, this.key, {this.id, this.name, List<String>? addresses})
+    : addresses = List.unmodifiable({
+        normalizeAddress(address),
+        ...?addresses?.map(normalizeAddress),
+      }) {
+    if (!pairingKeyPattern.hasMatch(key) ||
+        (id != null && !idPattern.hasMatch(id!)) ||
+        (name != null && (name!.isEmpty || name!.length > 80)) ||
+        this.addresses.length > 16) {
+      throw const FormatException('Invalid peer');
     }
   }
-  final String address, key;
-  Map<String, dynamic> toJson() => {'address': address, 'key': key};
-  factory Peer.fromJson(Map<String, dynamic> json) =>
-      Peer(json['address'] as String, json['key'] as String);
+  final String key;
+  final String? id, name;
+  final List<String> addresses;
+  String get address => addresses.first;
+  String get displayName => name ?? Uri.parse(address).host;
+  String get displayAddresses =>
+      addresses.map((a) => Uri.parse(a).host).toSet().join(' · ');
+  Map<String, dynamic> toJson() => {
+    'address': address,
+    'key': key,
+    if (id != null) 'id': id,
+    if (name != null) 'name': name,
+    if (addresses.length > 1) 'addresses': addresses,
+  };
+  factory Peer.fromJson(Map<String, dynamic> json) => Peer(
+    json['address'] as String,
+    json['key'] as String,
+    id: json['id'] as String?,
+    name: json['name'] as String?,
+    addresses: (json['addresses'] as List?)?.cast<String>(),
+  );
 }
+
+final pairingKeyPattern = RegExp(r'^[A-Za-z0-9_-]{24,128}$');
 
 String normalizeAddress(String address) {
   final uri = Uri.parse(address.contains('://') ? address : 'http://$address');

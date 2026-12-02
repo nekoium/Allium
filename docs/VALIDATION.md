@@ -51,6 +51,28 @@ The [shared-bucket manifest](https://github.com/nekoium/scoop-bucket/blob/main/b
 
 The [hosted Windows workflow](https://github.com/nekoium/Allium/actions/runs/46569566575) passed source analysis, formatting, tests and complete Release packaging on the Windows/Visual Studio 2022 image. This validation ran on `main` and skipped publication, retaining the existing release assets.
 
+## UI, pairing trial and Android startup follow-up (2026-12-02)
+
+The search row now centers the icon, multiline input and action buttons instead of bottom-aligning controls of different heights. Notifications appears before Sync, outside the variable-height mode-specific controls. LAN Settings now contains This device, Nearby and Peers, with consistent device-name/IP rows, inline QR and pairing confirmations, and no manual Port, Key or Peers + controls. Android reports its model; Windows uses its host name. LAN and Tailscale IPv4 addresses use the same style.
+
+Discovery uses key-free UDP announcements on port 9528, refreshes interface addresses, and expires stale devices. HTTP listens on 9527 or falls back to an available port; discovery and QR advertise the actual port. A two-minute token/nonce handshake displays the same six-digit code on both devices and exchanges keys after receiver Allow. Reject, Cancel and expiry cannot save a peer. QR is a versioned pairing capability: Android scans it, shows an inline Cancel/Connect confirmation, and Connect saves both devices. Peers retain names and candidate addresses; sync retries another candidate if the first is unreachable. Existing address/key-only peer records remain readable. QR rendering uses pure-Dart `qr`; `mobile_scanner` 7.5.0 supplies Android camera/ML Kit decoding. No native scanner is registered on Windows.
+
+A clean Android debug build reproduced the startup crash: `GeneratedPluginRegistrant` was absent and `jni_flutter` aborted with `JNI is not initialized`. On Windows without symlink privileges, the first `flutter pub get` stops while preparing desktop plugins, before generating Android registration. Bootstrap previously created junctions but did not finish `pub get`; subsequent `--no-pub` builds could package an APK without registration. Bootstrap now reruns `pub get` after creating junctions and fails if that retry fails. No plugin downgrade, manual registrant or Gradle change was needed.
+
+Verification with Flutter 3.50.1 / Dart 3.14.0:
+
+- `flutter clean`, removal of the ignored Android registrant, and `tools/Bootstrap.ps1` regenerated registration containing `JniPlugin`, `JniFlutterPlugin` and `MobileScannerPlugin`.
+- `dart analyze`: no issues. `flutter test --no-pub`: all 23 tests passed. Formatting passed across all 15 Dart files.
+- Windows release and Android debug builds passed. Exact trial paths from this worktree are `build/windows/x64/runner/Release/allium.exe` and `build/app/outputs/flutter-apk/app-debug.apk`. Run the Windows executable beside its generated DLLs and `data/`; do not copy the executable alone.
+- The Windows release executable launched and remained running. No Scoop-managed Allium process was running when checked, no Scoop files were overwritten, and all Windows test instances from this worktree were stopped after verification. Allium hides on blur, so background inspection could not capture the new Windows Settings screen; foreground computer control was not authorized. Aria will test the trial personally.
+- Android debug APK installed successfully with `adb -s QV780N5H8U install -r`, then cold-launched `dev.nekoium.allium/.MainActivity`. The final process remained alive during verification (PID 19156); its filtered logcat contained no registrant error, JNI initialization failure, native crash or Dart exception.
+- Native Android screenshots confirmed aligned search/card controls and clean Settings with device name plus both LAN and Tailscale IPs. Earlier physical checks covered Settings in both modes and text creation; the final screen confirms the redesigned LAN sections.
+- Seven focused protocol tests cover legacy/new peers, malformed/versioned QR/device payloads, discovery filtering/expiry, equal six-digit codes, bidirectional Allow exchange plus subsequent sync, wrong-token/Reject/Cancel/expiry behavior, capability-authorized QR exchange, port fallback and candidate-address retry. Widget tests cover Windows/Android theme targets at widths 320/420, empty/multiline search alignment, stationary Notifications, inline QR, long peer names/IPs, card/preview layout and inline editing.
+
+Final evidence is retained in the ignored worktree `.tmp/`: `pairing-android-settings-final.png`, `pairing-android-main.png`, `pairing-final-checks.log`, `pairing-bootstrap-final.log`, `pairing-android-final-build.log`, `pairing-windows-final-build.log`, and `pairing-android-final-process.log`. The earlier `windows-empty.png` confirms native Windows search alignment before the pairing redesign. QR screenshots contain pairing capabilities and must not be published.
+
+Physical camera scanning, live Windows-to-phone pairing/discovery and arbitrary firewall/network permutations remain unverified. The machine and phone had different LAN subnets during inspection; broadcast discovery may not cross that boundary, while reachable Tailscale addresses can be used through QR. Keep both devices in LAN Settings while pairing. LAN HTTP remains plaintext; the displayed code confirms the handshake values and does not provide transport encryption. No firewall rules were changed. The pinned build still warns about legacy Kotlin Gradle Plugin usage in `file_picker` and `pasteboard`.
+
 ## Remaining manual checks
 
 - Windows shortcut, blur/Escape hiding, staying open after creation, and tray Exit.

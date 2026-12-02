@@ -14,5 +14,7 @@ foreach ($plugin in $plugins.plugins.windows) {
     }
 }
 if ($pubExit -ne 0) {
-    Write-Host "Plugin junctions prepared; use flutter commands with --no-pub."
+    # The first pub get can stop at Windows symlinks before generating Android's registrant.
+    & $Flutter pub get
+    if ($LASTEXITCODE -ne 0) { throw "pub get failed after preparing plugin junctions ($LASTEXITCODE)" }
 }

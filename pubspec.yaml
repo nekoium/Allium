@@ -22,6 +22,8 @@ dependencies:
   flutter_svg: ^2.5.1
   pasteboard: ^0.4.0
   receive_sharing_intent: ^1.9.0
+  qr: ^3.0.2
+  mobile_scanner: 7.5.0
 
 dev_dependencies:
   flutter_test:

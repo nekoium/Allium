@@ -30,7 +30,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
             .setMethodCallHandler { call, result ->
-                if (call.method == "initNotifications") {
+                if (call.method == "deviceName") {
+                    result.success(Build.MODEL)
+                } else if (call.method == "initNotifications") {
                     val manager = getSystemService(NotificationManager::class.java)
                     manager.createNotificationChannel(NotificationChannel("cards", "Allium", NotificationManager.IMPORTANCE_DEFAULT))
                     result.success(null)

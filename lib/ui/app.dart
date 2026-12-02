@@ -91,6 +91,7 @@ class _InboxPageState extends State<InboxPage> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
     app.removeListener(_refresh);
+    app.setSettingsVisible(false);
     unawaited(errors?.cancel());
     query.removeListener(_refresh);
     query.dispose();
@@ -104,7 +105,10 @@ class _InboxPageState extends State<InboxPage> {
         if (settings) ...[
           IconButton(
             tooltip: 'Back',
-            onPressed: () => setState(() => settings = false),
+            onPressed: () {
+              app.setSettingsVisible(false);
+              setState(() => settings = false);
+            },
             icon: const Icon(Icons.arrow_back),
           ),
           const SizedBox(width: 4),
@@ -128,6 +132,7 @@ class _InboxPageState extends State<InboxPage> {
             tooltip: 'Settings',
             onPressed: () {
               searchFocus.unfocus();
+              app.setSettingsVisible(true);
               setState(() => settings = true);
             },
             icon: const Icon(Icons.settings, size: 22),
@@ -158,7 +163,7 @@ class _InboxPageState extends State<InboxPage> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 6, 6, 6),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             const SizedBox(
               height: 40,
@@ -186,6 +191,7 @@ class _InboxPageState extends State<InboxPage> {
                   keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.newline,
                   style: const TextStyle(fontSize: 15, height: 22 / 15),
+                  textAlignVertical: TextAlignVertical.center,
                   decoration: const InputDecoration(
                     hintText: 'Search',
                     hintStyle: TextStyle(color: secondary),

@@ -1,81 +1,37 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
+import 'package:qr/qr.dart';
 
 import '../controller.dart';
-import '../core/model.dart';
+import '../core/pairing.dart';
+import 'qr_scanner.dart';
 import 'theme.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.controller});
   final AppController controller;
-  Future<void> _addPeer(BuildContext context) async {
-    final address = TextEditingController(), key = TextEditingController();
-    String? error;
-    final peer = await showDialog<Peer>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Peer'),
-          content: SizedBox(
-            width: 300,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: address,
-                  autofocus: true,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Address'),
-                  keyboardType: TextInputType.url,
-                ),
-                TextField(
-                  controller: key,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: 'Key',
-                    errorText: error,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () {
-                try {
-                  Navigator.pop(
-                    context,
-                    Peer(address.text.trim(), key.text.trim()),
-                  );
-                } catch (_) {
-                  setState(() => error = 'Invalid peer');
-                }
-              },
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-      ),
-    );
-    // Dialog route transitions may still reference controllers for one frame.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    address.dispose();
-    key.dispose();
-    if (peer != null) {
-      await controller.run(() async {
-        if (controller.store.config.peers.length >= 64) {
-          throw const FormatException('Too many peers');
-        }
-        controller.store.config.peers.add(peer);
-        await controller.store.saveConfig();
-      });
-    }
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  bool showQr = false;
+  String? scanned;
+  AppController get app => widget.controller;
+
+  Future<void> _scan() async {
+    final value = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(builder: (_) => const QrScannerPage()));
+    if (value == null || !mounted) return;
+    await app.run(() async {
+      final (device, _) = decodePairingQr(value);
+      if (device.id == app.store.deviceId) {
+        throw const FormatException('This is your device');
+      }
+      setState(() => scanned = value);
+    });
   }
 
   Widget _label(String text, [Widget? action]) => Padding(
@@ -95,13 +51,116 @@ class SettingsPage extends StatelessWidget {
       ],
     ),
   );
+
+  Widget _identity(String name, String addresses) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        name,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+      ),
+      const SizedBox(height: 3),
+      Text(addresses, style: const TextStyle(fontSize: 13, color: secondary)),
+    ],
+  );
+
+  Widget _device(String name, String addresses, Widget action) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 6, 0, 10),
+    child: Row(
+      children: [
+        Expanded(child: _identity(name, addresses)),
+        const SizedBox(width: 8),
+        action,
+      ],
+    ),
+  );
+
+  Widget _inline(List<Widget> children) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 6, bottom: 16),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    ),
+  );
+
+  Widget _confirmation(PairingSession session) {
+    final pairing = app.pairing;
+    final code = session.code(app.store.deviceId);
+    return _inline([
+      _identity(session.peer.name, session.peer.displayAddresses),
+      const SizedBox(height: 16),
+      Center(
+        child: Text(
+          code,
+          semanticsLabel: 'Verification code $code',
+          style: const TextStyle(fontSize: 28, letterSpacing: 3, color: plum),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (session.allowed) ...[
+            const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const Spacer(),
+          ],
+          TextButton(
+            onPressed: () => app.run(pairing.cancel),
+            child: Text(session.incoming ? 'Reject' : 'Cancel'),
+          ),
+          if (session.incoming)
+            TextButton(
+              onPressed: session.allowed ? null : pairing.allow,
+              child: const Text('Allow'),
+            ),
+        ],
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final config = controller.store.config;
-    final lan = config.mode == 'lan';
+    final config = app.store.config;
+    final pairing = app.pairing;
+    final self = pairing.self;
+    final pending = pairing.pending;
+    final nearby = pairing.nearby;
+    final scannedDevice = scanned == null ? null : decodePairingQr(scanned!).$1;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(left: 4),
+                child: Text('Notifications'),
+              ),
+            ),
+            Switch(
+              value: config.notifications,
+              onChanged: (value) {
+                config.notifications = value;
+                unawaited(
+                  app.run(() async {
+                    await app.store.saveConfig();
+                    if (value) await app.platform.requestNotifications();
+                  }),
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
         _label('Sync'),
         SizedBox(
           width: double.infinity,
@@ -120,92 +179,158 @@ class SettingsPage extends StatelessWidget {
             selected: {config.mode},
             onSelectionChanged: (selected) {
               config.mode = selected.single;
-              unawaited(controller.run(controller.configureSync));
+              setState(() {
+                showQr = false;
+                scanned = null;
+              });
+              unawaited(app.run(app.configureSync));
             },
           ),
         ),
         const SizedBox(height: 20),
-        if (lan) ...[
-          _label(
-            'Peers',
-            SizedBox(
-              height: 28,
-              width: 28,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                tooltip: 'Add peer',
-                onPressed: () => _addPeer(context),
-                icon: const Icon(Icons.add, color: plum, size: 20),
-              ),
+        if (config.mode == 'lan') ...[
+          _label('This device'),
+          _device(
+            self?.name ?? 'Allium',
+            self?.displayAddresses ?? 'Offline',
+            IconButton(
+              tooltip: showQr ? 'Hide QR' : 'Show QR',
+              onPressed: self == null
+                  ? null
+                  : () => setState(() => showQr = !showQr),
+              icon: const Icon(Icons.qr_code, color: plum),
             ),
           ),
-          for (final peer in config.peers)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: const Color(0xFF968BA3)),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        peer.address.replaceFirst(RegExp(r'^https?://'), ''),
-                        style: const TextStyle(fontSize: 14),
+          if (showQr && self != null)
+            _inline([
+              _identity(self.name, self.displayAddresses),
+              const SizedBox(height: 16),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Semantics(
+                      label: 'Pair ${self.name}',
+                      image: true,
+                      child: CustomPaint(
+                        painter: PairingQrPainter(self.qr(config.key)),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Remove peer',
-                      onPressed: () {
-                        config.peers.remove(peer);
-                        unawaited(controller.run(controller.store.saveConfig));
-                      },
-                      icon: const Icon(Icons.close, size: 19),
-                    ),
-                  ],
+                  ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => setState(() => showQr = false),
+                  child: const Text('Close'),
+                ),
+              ),
+            ]),
+          if (pending != null) _confirmation(pending),
+          if (pairing.busy && pending == null)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Center(
+                child: SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
+          if (scannedDevice != null)
+            _inline([
+              _identity(scannedDevice.name, scannedDevice.displayAddresses),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: pairing.busy
+                        ? null
+                        : () => setState(() => scanned = null),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: pairing.busy
+                        ? null
+                        : () => app.run(() async {
+                            await pairing.connectQr(scanned!);
+                            if (mounted) setState(() => scanned = null);
+                          }),
+                    child: const Text('Connect'),
+                  ),
+                ],
+              ),
+            ]),
+          const SizedBox(height: 12),
+          _label('Nearby'),
+          if (nearby.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 6, 4, 12),
+              child: Text(
+                'None',
+                style: TextStyle(fontSize: 13, color: secondary),
+              ),
+            ),
+          for (final device in nearby)
+            _device(
+              device.name,
+              device.displayAddresses,
+              TextButton(
+                onPressed: pairing.busy
+                    ? null
+                    : () => app.run(() => pairing.pair(device)),
+                child: const Text('Pair'),
               ),
             ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  initialValue: '${config.port}',
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Port'),
-                  onFieldSubmitted: (value) {
-                    final port = int.tryParse(value);
-                    if (port == null || port < 1 || port > 65535) return;
-                    config.port = port;
-                    unawaited(controller.run(controller.configureSync));
-                  },
-                ),
-              ),
-              const SizedBox(width: 16),
-              TextButton.icon(
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: config.key)),
-                icon: const Icon(Icons.content_copy, size: 18),
-                label: const Text('Key'),
-              ),
-            ],
+          _label(
+            'Peers',
+            Platform.isAndroid
+                ? IconButton(
+                    tooltip: 'Scan QR',
+                    onPressed: pairing.busy ? null : _scan,
+                    icon: const Icon(Icons.qr_code_scanner, color: plum),
+                  )
+                : null,
           ),
+          if (config.peers.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 6, 4, 12),
+              child: Text(
+                'None',
+                style: TextStyle(fontSize: 13, color: secondary),
+              ),
+            ),
+          for (final peer in config.peers)
+            _device(
+              peer.displayName,
+              peer.displayAddresses,
+              IconButton(
+                tooltip: 'Remove ${peer.displayName}',
+                icon: const Icon(Icons.close, size: 20),
+                onPressed: () {
+                  config.peers.remove(peer);
+                  unawaited(app.run(app.store.saveConfig));
+                },
+              ),
+            ),
         ] else ...[
           _label('Folder'),
           InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => controller.run(() async {
-              final folder = await controller.platform.selectFolder();
+            onTap: () => app.run(() async {
+              final folder = await app.platform.selectFolder();
               if (folder != null) {
                 config.folder = folder;
-                await controller.store.saveConfig();
+                await app.store.saveConfig();
               }
             }),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+              padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 border: Border.all(color: const Color(0xFF968BA3)),
                 borderRadius: BorderRadius.circular(12),
@@ -226,30 +351,36 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            const Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(left: 4),
-                child: Text('Notifications'),
-              ),
-            ),
-            Switch(
-              value: config.notifications,
-              onChanged: (value) {
-                config.notifications = value;
-                unawaited(
-                  controller.run(() async {
-                    await controller.store.saveConfig();
-                    if (value) await controller.platform.requestNotifications();
-                  }),
-                );
-              },
-            ),
-          ],
-        ),
       ],
     );
   }
+}
+
+class PairingQrPainter extends CustomPainter {
+  PairingQrPainter(String data)
+    : image = QrImage(
+        QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M),
+      );
+  final QrImage image;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final unit = size.shortestSide / (image.moduleCount + 8);
+    final paint = Paint()
+      ..color = Colors.black
+      ..isAntiAlias = false;
+    for (var y = 0; y < image.moduleCount; y++) {
+      for (var x = 0; x < image.moduleCount; x++) {
+        if (image.isDark(y, x)) {
+          canvas.drawRect(
+            Rect.fromLTWH((x + 4) * unit, (y + 4) * unit, unit, unit),
+            paint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(PairingQrPainter oldDelegate) => true;
 }

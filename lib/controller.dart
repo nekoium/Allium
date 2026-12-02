@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'core/pairing.dart';
 import 'core/store.dart';
 import 'core/sync.dart';
 import 'platform.dart';
@@ -9,11 +10,38 @@ import 'platform.dart';
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController(this.store, this.platform) {
     WidgetsBinding.instance.addObserver(this);
+    pairing.addListener(_pairingChanged);
   }
   final CardStore store;
   final PlatformServices platform;
   final errors = StreamController<Object>.broadcast();
+  late final pairing = PairingService(store, onError: errors.add);
+  bool _settingsVisible = false, _active = true;
+  void _pairingChanged() {
+    if (!_closed) notifyListeners();
+  }
+
+  void setSettingsVisible(bool value) {
+    _settingsVisible = value;
+    unawaited(run(_updateDiscovery));
+  }
+
+  Future<void> _updateDiscovery() async {
+    if (_closed) return;
+    final lan = _lan;
+    if (lan != null && store.config.mode == 'lan') {
+      final name = await platform.deviceName();
+      if (_closed || lan != _lan) return;
+      await pairing.start(lan.port, name);
+    }
+    if (_closed) return;
+    await pairing.setDiscovering(
+      _settingsVisible && _active && _lan != null && store.config.mode == 'lan',
+    );
+  }
+
   PeerSync? _lan;
+  Future<void>? _configuration;
   Timer? _timer;
   StreamSubscription<void>? _changes;
   StreamSubscription<Object>? _platformErrors;
@@ -34,14 +62,25 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  Future<void> configureSync() async {
+  Future<void> configureSync() {
+    final next = (_configuration ?? Future<void>.value()).then(
+      (_) => _configureSync(),
+    );
+    _configuration = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _configureSync() async {
+    if (_closed) return;
+    await pairing.setDiscovering(false);
     await _lan?.close();
     _lan = null;
     await store.saveConfig();
     if (store.config.mode == 'lan') {
       try {
-        _lan = PeerSync(store);
+        _lan = PeerSync(store)..pairingHandler = pairing.handle;
         await _lan!.start();
+        await _updateDiscovery();
       } catch (e) {
         errors.add(e);
       }
@@ -74,13 +113,15 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await action();
     } catch (e) {
-      errors.add(e);
+      if (!_closed) errors.add(e);
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(tick());
+    _active = state == AppLifecycleState.resumed;
+    unawaited(run(_updateDiscovery));
+    if (_active) unawaited(tick());
   }
 
   Future<void> close() async {
@@ -89,6 +130,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     await _changes?.cancel();
     await _platformErrors?.cancel();
+    if (_configuration != null) await _configuration;
+    pairing.removeListener(_pairingChanged);
+    await pairing.close();
     await _lan?.close();
     await platform.dispose();
     await store.close();

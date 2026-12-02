@@ -13,13 +13,19 @@ class PeerSync {
   HttpServer? _server;
   bool _busy = false;
   final Map<String, String> errors = {};
+  Future<void> Function(HttpRequest)? pairingHandler;
   int get port => _server!.port;
 
   Future<void> start({InternetAddress? address, int? port}) async {
-    _server = await HttpServer.bind(
-      address ?? InternetAddress.anyIPv4,
-      port ?? store.config.port,
-    );
+    try {
+      _server = await HttpServer.bind(
+        address ?? InternetAddress.anyIPv4,
+        port ?? 9527,
+      );
+    } on SocketException {
+      if (port != null) rethrow;
+      _server = await HttpServer.bind(address ?? InternetAddress.anyIPv4, 0);
+    }
     _server!.listen((request) {
       unawaited(_serve(request));
     });
@@ -27,7 +33,9 @@ class PeerSync {
 
   Future<void> _serve(HttpRequest request) async {
     try {
-      if (request.headers.value(HttpHeaders.authorizationHeader) !=
+      if (request.uri.path.startsWith('/v1/pair/') && pairingHandler != null) {
+        await pairingHandler!(request);
+      } else if (request.headers.value(HttpHeaders.authorizationHeader) !=
           'Bearer ${store.config.key}') {
         request.response.statusCode = HttpStatus.unauthorized;
       } else if (request.uri.path == '/v1/records' && request.method == 'GET') {
@@ -90,6 +98,12 @@ class PeerSync {
   }
 
   Future<void> _syncPeer(Peer peer) async {
+    for (final address in peer.addresses) {
+      if (await _syncAddress(peer, address)) return;
+    }
+  }
+
+  Future<bool> _syncAddress(Peer peer, String address) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 3)
       ..idleTimeout = const Duration(seconds: 2);
@@ -100,7 +114,7 @@ class PeerSync {
       int limit = maxMetadataBytes,
     }) async {
       final req = await client
-          .openUrl(method, Uri.parse('${peer.address}$path'))
+          .openUrl(method, Uri.parse('$address$path'))
           .timeout(const Duration(seconds: 4));
       req.followRedirects =
           false; // Never forward pairing credentials to a redirect.
@@ -160,9 +174,11 @@ class PeerSync {
         ),
       );
       errors.remove(peer.address);
+      return true;
     } catch (e) {
       // A sleeping peer is expected; keep local content and retry independently.
       errors[peer.address] = e.toString();
+      return false;
     } finally {
       client.close(force: true);
     }

@@ -93,6 +93,15 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
+  Future<String> deviceName() async {
+    final name = Platform.isAndroid
+        ? await native.invokeMethod<String>('deviceName')
+        : Platform.localHostname;
+    return (name == null || name.trim().isEmpty)
+        ? 'Allium'
+        : name.trim().substring(0, name.trim().length.clamp(0, 80));
+  }
+
   Future<void> requestNotifications() async {
     if (Platform.isAndroid) {
       await native.invokeMethod<void>('requestNotifications');
