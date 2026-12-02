@@ -211,6 +211,13 @@ class MainActivity : FlutterActivity() {
                                     }
                                     null
                                 }
+                                "delete" -> {
+                                    val tree = Uri.parse(args["tree"] as String)
+                                    val path = args["path"] as String
+                                    require(path.startsWith("cards/") && path.endsWith(".json"))
+                                    resolve(tree, path, false)?.let { DocumentsContract.deleteDocument(contentResolver, it) }
+                                    null
+                                }
                                 else -> throw IllegalArgumentException("Unknown method")
                             }
                             main.post { result.success(value) }

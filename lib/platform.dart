@@ -371,4 +371,7 @@ class AndroidSyncFolder implements SyncFolder {
         'path': relativePath,
         'bytes': Uint8List.fromList(bytes),
       });
+  @override
+  Future<void> delete(String relativePath) =>
+      native.invokeMethod<void>('delete', {'tree': tree, 'path': relativePath});
 }

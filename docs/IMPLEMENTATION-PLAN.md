@@ -17,7 +17,7 @@
 
 - [x] Create Flutter Windows/Android projects and pin dependencies; retain existing assets and the MIT license.
 - [x] Test and implement model/store recovery, expiry boundaries, edit timestamps, ordering, concurrent merge, deletion, malformed records and input limits.
-- [x] Test and implement three-node sync, offline peers, authentication, image hashes, external JSON and deletion tombstones.
+- [x] Test and implement three-node sync, offline peers, authentication, image hashes, external JSON and deletion tombstones with 24-hour auto-purge.
 - [x] Implement search/quick notes, fixed-size inline editing, links, image preview, dragging, multiple peers, shared folders and notification settings; add widget checks.
 - [x] Implement Windows window/shortcut/tray/clipboard/notification services and Android sharing/Downloads/document-tree/notification integration.
 - [x] Run formatting, analysis, tests, Windows Release and Android Debug builds. Record actual results and pending manual checks in [VALIDATION.md](VALIDATION.md).

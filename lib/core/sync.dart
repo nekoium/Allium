@@ -213,6 +213,7 @@ abstract class SyncFolder {
   Future<List<String>> list(String subdirectory);
   Future<List<int>?> read(String relativePath);
   Future<void> write(String relativePath, List<int> bytes);
+  Future<void> delete(String relativePath);
 }
 
 class DirectorySyncFolder implements SyncFolder {
@@ -242,6 +243,12 @@ class DirectorySyncFolder implements SyncFolder {
   @override
   Future<void> write(String relativePath, List<int> bytes) =>
       atomicWrite(File('${directory.path}/$relativePath'), bytes);
+
+  @override
+  Future<void> delete(String relativePath) async {
+    final file = File('${directory.path}/$relativePath');
+    if (await file.exists()) await file.delete();
+  }
 }
 
 Future<void> syncFolder(CardStore store, SyncFolder folder) async {
@@ -256,6 +263,11 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       if (bytes == null) continue;
       final card = CardRecord.fromJson(jsonDecode(utf8.decode(bytes)));
       if ('${card.id}.json' != name) continue;
+      if (card.expired(store.clock())) {
+        // Expired records (and tombstones) are purged from the shared folder.
+        await folder.delete('cards/$name');
+        continue;
+      }
       if (!card.deleted &&
           !card.expired(store.clock()) &&
           card.image != null &&
@@ -291,6 +303,7 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
         );
       }
     }
+    if (card.expired(store.clock())) continue;
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
 }

@@ -217,11 +217,14 @@ class AppConfig {
   bool get hasActiveSync =>
       mode == 'lan' ? peers.isNotEmpty : folder != null && folder!.isNotEmpty;
 
-  void autoEnableBackgroundSync() {
+  bool autoEnableBackgroundSync() {
     if (!backgroundSyncChosen &&
+        !backgroundSync &&
         (peers.isNotEmpty || (folder != null && folder!.isNotEmpty))) {
       backgroundSync = true;
+      return true;
     }
+    return false;
   }
 
   void chooseBackgroundSync(bool enabled) {

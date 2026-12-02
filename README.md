@@ -6,15 +6,23 @@ A link to open on your phone, an image to paste on your computer, a note you onl
 
 Allium is a local-first temporary inbox for Windows and Android. Text and images become cards, sync through LAN / Tailscale or a Syncthing folder, and expire after 24 hours. You choose what to send; your system clipboard stays under your control.
 
+## See it in use
+
+Text, links and images become cards in a compact Plum & Lilac inbox. The same card list is available on Windows and Android.
+
+| Windows | Android |
+| --- | --- |
+| ![Allium on Windows with text, link and image cards](docs/images/allium-windows.png) | Screenshot pending device unlock. |
+
 ## Get started
 
 **Windows x64 · Portable · MIT licensed**
 
-Download [Allium 0.1.0](https://github.com/nekoium/Allium/releases/tag/v0.1.0), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
+Download [Allium 0.1.1](https://github.com/nekoium/Allium/releases/tag/v0.1.1), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
 
-Allium stays in the notification area. Press **Ctrl+Shift+Space** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again restores the existing window and shows a brief informational message.
+Allium stays in the notification area. Press **Ctrl+Shift+Space** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again silently restores the existing window.
 
-Android support is available in source for Android 10 / API 29 or later. This release distributes Windows only; the Android debug build is development validation, not a signed production release.
+Android support is available in source for Android 10 / API 29 or later. This release distributes Windows only; the Android release build is for development validation and is not published as a signed production package. Android background sync is opt-in.
 
 ### Install with Scoop
 
@@ -51,6 +59,8 @@ Android builds use Android SDK 37, target API 36, minimum API 29, and Java 25 wi
 
 Paste with the **Paste** button, attach images with **Attach**, or press **Ctrl+V** while the search field is not focused. On Android, send text or images through the system share menu.
 
+Windows image paste also accepts copied image files and converts formats such as BMP to PNG when needed. Other formats depend on the platform's image decoder.
+
 Typing in **Search** filters the cards. To save those words as a new card, press **Enter** on Windows or click **↵**. **Shift+Enter** adds a newline on Windows; Android's Enter adds a newline and ↵ creates the card. Clear empties the field and removes focus.
 
 Click text to edit it in place. Click a link to open it in your browser, or an image to preview it. Use the card's **Copy** button to copy text or a Windows image. Android image cards use **Download** to save to Downloads. **Delete** removes a card immediately.
@@ -67,11 +77,11 @@ LAN HTTP is unencrypted and should be used only on trusted networks. Tailscale p
 
 For **Syncthing**, choose a dedicated folder on each device and configure Syncthing separately to sync those folders. Allium exchanges `cards`, `images`, and device-keyed `config.json` with that folder; the configuration contains pairing keys and peer addresses. On Android, grant access through the system folder picker. Syncthing is a separate application and is not bundled.
 
-Offline cards remain local and sync when devices reconnect. Windows continues responding while hidden in the tray. Android remains discoverable on any foreground screen and can respond in the background while its process and network are available; there is no persistent foreground service, so continuous background delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings. They combine rapid arrivals and include a short text/link preview or an image label; Android can include an image thumbnail and uses a generic lockscreen preview. Pairing requests use separate notifications and still require code confirmation.
+Offline cards remain local and sync when devices reconnect. Windows continues responding while hidden in the tray. Android remains discoverable on any foreground screen. **Background sync** in Android Settings keeps the existing process available through a quiet foreground service; it turns on after setting up a peer or shared folder unless you have explicitly chosen a value. You can turn it off at any time. Android background restrictions, Doze, process termination and foreground-service time limits still apply, so continuous delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings. They combine rapid arrivals and include a short text/link preview or an image label; Android can include an image thumbnail and uses a generic lockscreen preview. Pairing requests use separate notifications and still require code confirmation.
 
 ## Data and privacy
 
-Allium has no hosted account or cloud service. It stores JSON records and original images in the platform application-support directory and sends them only through your configured peers or shared folder. Settings include pairing keys and peer addresses. Deletion leaves small content-free tombstones to prevent stale devices from restoring removed cards; unreferenced images are cleaned up after a short grace period.
+Allium has no hosted account or cloud service. It stores JSON records and original images in the platform application-support directory and sends them only through your configured peers or shared folder. Settings include pairing keys and peer addresses. Deleting a card leaves a small content-free tombstone until the card's original 24-hour lifetime ends, so stale offline devices cannot restore it. After 24 hours the card file or tombstone is deleted from disk and from the shared folder; expired records received from other devices are ignored. Unreferenced images are cleaned up after a short grace period.
 
 The 24-hour lifetime is application cleanup, not secure erasure. Backups, filesystem recovery, shared-folder history, and offline copies can retain content. Check cards, settings, screenshots and logs for private information before sharing them in an issue.
 

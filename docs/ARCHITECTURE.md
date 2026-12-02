@@ -9,7 +9,7 @@ Separate Kotlin/Windows native applications would duplicate the UI, model and sy
 ## Modules
 
 - `lib/core/model.dart`: versioned JSON records, input validation, 24-hour lifetime and timestamp ordering.
-- `lib/core/store.dart`: per-card JSON, original images, atomic writes, deletion tombstones, directory scanning and conflict resolution.
+- `lib/core/store.dart`: per-card JSON, original images, atomic writes, 24-hour auto-purge, deletion tombstones, directory scanning and conflict resolution.
 - `lib/core/sync.dart`: LAN / Tailscale HTTP server and periodic bidirectional multi-peer sync, independent of the UI.
 - `lib/core/pairing.dart`: passive UDP discovery responder, active Nearby scanning, expiring code confirmation and QR pairing.
 - `lib/core/notifications.dart`: bounded card summaries and burst coalescing, consumed by `AppController`.
@@ -32,7 +32,7 @@ Allium/
 
 Editing increments the revision without changing the timestamp. Moving a card updates only its timestamp and revision. The implementation uses the midpoint between neighbors, or a 1 ms offset at the ends. If floating-point precision leaves no room, it rejects the move instead of changing other cards' lifetimes.
 
-Writes use a temporary file in the destination directory followed by replacement. Records must satisfy the schema, size limits, UUID naming and image-hash naming rules. Deletion wins over an edit; other conflicts resolve deterministically by `(revision, writer, canonical JSON)`. Tombstones remain indefinitely to prevent old offline devices from restoring deleted content. Original images are removed after deletion/expiry when no live card references them, with a short grace period for incoming images. Invalid or partially written external JSON cannot replace a valid in-memory record.
+Writes use a temporary file in the destination directory followed by replacement. Records must satisfy the schema, size limits, UUID naming and image-hash naming rules. Deletion wins over an edit; other conflicts resolve deterministically by `(revision, writer, canonical JSON)`. A manual deletion leaves a content-free tombstone only while the card is unexpired (`timestamp + 24h > now`), preventing old offline devices from restoring it. Once a card expires, whether live or deleted, its `cards/<id>.json` file is deleted from disk and from the Syncthing folder and evicted from memory; no tombstone is written. Incoming expired records are ignored by `scan()`, `merge()` and folder sync. Original images are removed after deletion/expiry when no live card references them, with a short grace period for incoming images. Invalid or partially written external JSON cannot replace a valid in-memory record.
 
 ## Sync
 

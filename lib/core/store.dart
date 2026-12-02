@@ -45,14 +45,17 @@ class CardStore {
     await Directory(p.join(directory.path, 'cards')).create(recursive: true);
     await Directory(p.join(directory.path, 'images')).create(recursive: true);
     final file = File(p.join(directory.path, 'config.json'));
+    var persisted = false;
     if (await file.exists()) {
       final data =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       if (data[deviceId] != null) {
         config = AppConfig.fromJson(Map<String, dynamic>.from(data[deviceId]));
+        persisted = true;
       }
     }
-    await saveConfig();
+    // Skip the atomic write + flush on cold launch when nothing changed.
+    if (!persisted || config.autoEnableBackgroundSync()) await saveConfig();
     await scan();
   }
 
@@ -90,6 +93,17 @@ class CardStore {
         if (await file.length() > maxTextLength * 4 + 4096) continue;
         final card = CardRecord.fromJson(jsonDecode(await file.readAsString()));
         if (p.basenameWithoutExtension(file.path) != card.id) continue;
+        if (card.expired(clock())) {
+          // 24 hours after creation a card, or its deletion tombstone, is purged.
+          final live = _records[card.id];
+          if (live == null || live.expired(clock())) {
+            _records.remove(card.id);
+            await _deleteCard(card.id);
+          } else {
+            await _write(live);
+          }
+          continue;
+        }
         final current = _records[card.id];
         final next = current == null ? card : winner(current, card);
         if (current == null || next.canonical != current.canonical) {
@@ -173,7 +187,7 @@ class CardStore {
 
   Future<void> delete(String id) => _serial(() async {
     final card = _records[id];
-    if (card == null || card.deleted) return;
+    if (card == null || card.deleted || card.expired(clock())) return;
     await _write(card.change(deleted: true, writer: deviceId));
     await _cleanImages();
     changes.add(null);
@@ -196,12 +210,11 @@ class CardStore {
 
   Future<void> merge(Iterable<CardRecord> incoming) => _serial(() async {
     for (var card in incoming) {
+      // Expired incoming records are never resurrected or tombstoned.
+      if (card.expired(clock())) continue;
       final old = _records[card.id];
       if (old != null) card = winner(old, card);
       if (old?.canonical == card.canonical) continue;
-      if (card.expired(clock()) && !card.deleted) {
-        card = card.change(deleted: true, writer: deviceId);
-      }
       await _write(card);
       if (old == null && !card.deleted) received.add(card);
     }
@@ -215,11 +228,21 @@ class CardStore {
   });
   Future<void> _expire() async {
     for (final card in _records.values.toList()) {
-      if (!card.deleted && card.expired(clock())) {
-        await _write(card.change(deleted: true, writer: deviceId));
+      if (card.expired(clock())) {
+        _records.remove(card.id);
+        await _deleteCard(card.id);
       }
     }
     await _cleanImages();
+  }
+
+  Future<void> _deleteCard(String id) async {
+    final file = File(p.join(directory.path, 'cards', '$id.json'));
+    try {
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      // Retried on the next scan.
+    }
   }
 
   Future<void> _cleanImages() async {

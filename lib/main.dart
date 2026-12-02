@@ -15,44 +15,81 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  try {
-    final support = await getApplicationSupportDirectory();
-    final identity = File(p.join(support.path, 'device-id'));
-    await support.create(recursive: true);
-    String deviceId;
-    if (await identity.exists()) {
-      deviceId = (await identity.readAsString()).trim();
-      if (!idPattern.hasMatch(deviceId)) {
-        throw const FormatException('Invalid device identity');
-      }
-    } else {
-      deviceId = const Uuid().v4();
-      await identity.writeAsString(deviceId, flush: true);
+  // Render the first frame immediately; storage opens while it is visible.
+  runApp(const _Boot());
+}
+
+Future<AppController> _open() async {
+  final support = await getApplicationSupportDirectory();
+  final identity = File(p.join(support.path, 'device-id'));
+  await support.create(recursive: true);
+  String deviceId;
+  if (await identity.exists()) {
+    deviceId = (await identity.readAsString()).trim();
+    if (!idPattern.hasMatch(deviceId)) {
+      throw const FormatException('Invalid device identity');
     }
-    final store = CardStore(
-      Directory(p.join(support.path, 'Allium')),
-      deviceId,
-    );
-    await store.open();
-    final controller = AppController(store, PlatformServices(store));
-    runApp(AlliumApp(controller: controller));
+  } else {
+    deviceId = const Uuid().v4();
+    await identity.writeAsString(deviceId, flush: true);
+  }
+  final store = CardStore(Directory(p.join(support.path, 'Allium')), deviceId);
+  await store.open();
+  return AppController(store, PlatformServices(store));
+}
+
+class _Boot extends StatefulWidget {
+  const _Boot();
+  @override
+  State<_Boot> createState() => _BootState();
+}
+
+class _BootState extends State<_Boot> {
+  AppController? controller;
+  Object? error;
+
+  @override
+  void initState() {
+    super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(controller.run(controller.start));
+      unawaited(_load());
     });
-  } catch (e) {
-    runApp(
-      MaterialApp(
-        theme: alliumTheme(),
-        home: Scaffold(
-          body: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: SelectableText(e.toString()),
+  }
+
+  Future<void> _load() async {
+    try {
+      final value = await _open();
+      if (!mounted) {
+        await value.close();
+        return;
+      }
+      setState(() => controller = value);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(value.run(value.start));
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = controller;
+    if (ready != null) return AlliumApp(controller: ready);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: alliumTheme(),
+      home: Scaffold(
+        body: error == null
+            ? null
+            : SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: SelectableText(error.toString()),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

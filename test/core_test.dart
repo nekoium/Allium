@@ -40,26 +40,122 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  test('persists JSON, text edits preserve TTL; exact 24h expiry redacts tombstone', () async {
+  test(
+    'persists JSON, text edits preserve TTL; exact 24h expiry purges the file',
+    () async {
+      final a = await store('a');
+      final card = await a.addText('hello');
+      now += 1000;
+      await a.edit(card.id, 'edited');
+      expect(a.cards.single.timestamp, card.timestamp);
+      final b = CardStore(a.directory, a.deviceId, clock: () => now);
+      await b.open();
+      stores.add(b);
+      expect(b.cards.single.text, 'edited');
+      now = card.timestamp + ttlMs - 1;
+      await b.expire();
+      expect(b.cards, hasLength(1));
+      now += 1;
+      await b.expire();
+      expect(b.cards, isEmpty);
+      expect(b.records, isEmpty);
+      expect(
+        File('${b.directory.path}/cards/${card.id}.json').existsSync(),
+        isFalse,
+      );
+      await b.merge([card]);
+      expect(b.cards, isEmpty);
+      expect(b.records, isEmpty);
+      expect(
+        File('${b.directory.path}/cards/${card.id}.json').existsSync(),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'manual deletion tombstone blocks stale edits for 24h then is purged',
+    () async {
+      final a = await store('a');
+      final card = await a.addText('gone');
+      await a.delete(card.id);
+      final file = File('${a.directory.path}/cards/${card.id}.json');
+      expect(a.records.single.deleted, isTrue);
+      expect(file.existsSync(), isTrue);
+      now = card.timestamp + ttlMs - 1;
+      await a.merge([card.change(text: 'stale edit', writer: 'x')]);
+      await a.scan();
+      expect(a.cards, isEmpty);
+      expect(a.records.single.deleted, isTrue);
+      expect(file.existsSync(), isTrue);
+      now += 1;
+      await a.scan();
+      expect(a.records, isEmpty);
+      expect(file.existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'scan and merge ignore incoming expired cards without tombstones',
+    () async {
+      final a = await store('a');
+      final old = CardRecord(
+        id: const Uuid().v4(),
+        kind: 'text',
+        timestamp: now - ttlMs,
+        revision: 1,
+        writer: a.deviceId,
+        text: 'old',
+      );
+      await a.merge([old]);
+      expect(a.records, isEmpty);
+      final file = File('${a.directory.path}/cards/${old.id}.json');
+      expect(file.existsSync(), isFalse);
+      await file.writeAsString(old.canonical);
+      await a.scan();
+      expect(a.records, isEmpty);
+      expect(file.existsSync(), isFalse);
+      final tombstone = old.change(deleted: true, writer: a.deviceId);
+      await a.merge([tombstone]);
+      expect(file.existsSync(), isFalse);
+      await file.writeAsString(tombstone.canonical);
+      await a.scan();
+      expect(a.records, isEmpty);
+      expect(file.existsSync(), isFalse);
+    },
+  );
+
+  test('cold open does not rewrite an unchanged config', () async {
     final a = await store('a');
-    final card = await a.addText('hello');
-    now += 1000;
-    await a.edit(card.id, 'edited');
-    expect(a.cards.single.timestamp, card.timestamp);
+    final file = File('${a.directory.path}/config.json');
+    file.setLastModifiedSync(DateTime(2000));
+    final before = file.lastModifiedSync();
     final b = CardStore(a.directory, a.deviceId, clock: () => now);
     await b.open();
     stores.add(b);
-    expect(b.cards.single.text, 'edited');
-    now = card.timestamp + ttlMs - 1;
-    await b.expire();
-    expect(b.cards, hasLength(1));
-    now += 1;
-    await b.expire();
-    expect(b.cards, isEmpty);
-    expect(b.records.single.deleted, isTrue);
-    expect(b.records.single.toJson().containsKey('text'), isFalse);
-    await b.merge([card]);
-    expect(b.cards, isEmpty);
+    expect(file.lastModifiedSync(), before);
+  });
+
+  test('cold open persists automatic background-sync changes once', () async {
+    final a = await store('a');
+    final file = File('${a.directory.path}/config.json');
+    final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    data[a.deviceId]['folder'] = '${temp.path}/shared';
+    await file.writeAsString(jsonEncode(data));
+    final b = CardStore(a.directory, a.deviceId, clock: () => now);
+    await b.open();
+    stores.add(b);
+    expect(b.config.backgroundSync, isTrue);
+    expect(
+      jsonDecode(await file.readAsString())[a.deviceId]['backgroundSync'],
+      isTrue,
+    );
+    file.setLastModifiedSync(DateTime(2000));
+    final before = file.lastModifiedSync();
+    final c = CardStore(a.directory, a.deviceId, clock: () => now);
+    await c.open();
+    stores.add(c);
+    expect(file.lastModifiedSync(), before);
   });
 
   test(
@@ -206,5 +302,41 @@ void main() {
     final config =
         jsonDecode(utf8.decode((await folder.read('config.json'))!)) as Map;
     expect(config.keys, containsAll([a.deviceId, b.deviceId]));
+  });
+  test('Syncthing folder purges expired records', () async {
+    final a = await store('a');
+    final folder = DirectorySyncFolder(Directory('${temp.path}/shared'));
+    final card = await a.addText('short lived');
+    final dead = await a.addText('deleted');
+    await a.delete(dead.id);
+    await syncFolder(a, folder);
+    expect(
+      File('${temp.path}/shared/cards/${card.id}.json').existsSync(),
+      isTrue,
+    );
+    expect(
+      File('${temp.path}/shared/cards/${dead.id}.json').existsSync(),
+      isTrue,
+    );
+    now = card.timestamp + ttlMs;
+    await syncFolder(a, folder);
+    expect(
+      File('${temp.path}/shared/cards/${card.id}.json').existsSync(),
+      isFalse,
+    );
+    expect(
+      File('${temp.path}/shared/cards/${dead.id}.json').existsSync(),
+      isFalse,
+    );
+    expect(a.records, isEmpty);
+    // A stale offline folder must also be cleaned without importing its records.
+    await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
+    await folder.write(
+      'cards/${dead.id}.json',
+      utf8.encode(dead.change(deleted: true, writer: a.deviceId).canonical),
+    );
+    await syncFolder(a, folder);
+    expect(await folder.list('cards'), isEmpty);
+    expect(a.records, isEmpty);
   });
 }

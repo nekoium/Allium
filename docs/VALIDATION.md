@@ -2,6 +2,17 @@
 
 The v1 development checks below were completed on 2026-12-01. Build success does not imply that all device interactions have been manually accepted.
 
+## Version 0.1.1 verification (2026-12-02)
+
+- `dart analyze` passed with no issues; formatting passed across all 19 Dart files; `flutter test --no-pub` passed all 42 tests.
+- Tests cover exact 24-hour file/memory purge, bounded manual-deletion tombstones that reject stale edits, expired incoming records/tombstones in merge and scan, stale Syncthing folder cleanup, and skipping unchanged cold-open configuration writes while persisting automatic configuration changes once.
+- `tools/Package.ps1` passed under PowerShell 7, including the obfuscated Windows release build and package checks. The host's Windows PowerShell inherited incompatible PowerShell 7 module paths, so its first packaging attempt could not resolve `Get-FileHash`; rerunning with PowerShell 7 succeeded.
+- `flutter build apk --release --no-pub` passed (67.6 MB). The pinned plugins still emit their existing legacy Kotlin configuration warning. The APK uses the existing development signing key; production signing remains outside this release.
+- The Windows screenshot shows the running 0.1.1 release with isolated text, link and image samples. It was visually inspected before inclusion; original Windows application-support files were restored and every file hash matched.
+- `QV780N5H8U` received the release APK with `adb install -r`; package metadata reports `versionName=0.1.1`, `versionCode=2`, and no `DEBUGGABLE` flag. A temporary matching debug build enabled app-private data backup/restoration; all original app data file hashes matched before final release installation. Test cards and temporary device files were removed.
+- Android cold launch returned `Status: ok`, `LaunchState: COLD`, `TotalTime: 242 ms`, and `WaitTime: 253 ms`; the process remained alive and its clean startup logcat had no fatal, Dart, JNI or registrant errors. The phone was securely locked, so these are Activity launch timings rather than an unlocked visual acceptance test. The app was force-stopped after verification.
+- The Android README screenshot remains pending because the phone requires its owner's unlock. No screenshot from another build or device was substituted. Android splash resources were not modified.
+
 ## Toolchain
 
 - Windows x64, Flutter stable 3.50.1, Dart 3.14.0.
@@ -20,7 +31,7 @@ The v1 development checks below were completed on 2026-12-01. Build success does
 | `apksigner verify --verbose` | Passed, APK v2 signature, one signer |
 | `aapt dump badging` | Package, version, API 29 minimum, target 36 and compile 37 matched project settings |
 
-Tests cover JSON recovery, editing without renewing expiry, 24-hour boundaries, single-card ordering, concurrent convergence, deletion permanence, malformed records, path/image-hash validation, multiple peers, offline nodes, HTTP authentication, folder sync, search creation and inline editing.
+Tests cover JSON recovery, editing without renewing expiry, 24-hour boundaries, single-card ordering, concurrent convergence, bounded deletion tombstones, malformed records, path/image-hash validation, multiple peers, offline nodes, HTTP authentication, folder sync, search creation and inline editing.
 
 ## Build findings
 
