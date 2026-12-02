@@ -12,6 +12,8 @@ The v1 development checks below were completed on 2026-12-01. Build success does
 - `QV780N5H8U` received the release APK with `adb install -r`; package metadata reports `versionName=0.1.1`, `versionCode=2`, and no `DEBUGGABLE` flag. A temporary matching debug build enabled app-private data backup/restoration; all original app data file hashes matched before final release installation. Test cards and temporary device files were removed.
 - After the phone was unlocked and original data restored, Android cold launch returned `Status: ok`, `LaunchState: COLD`, `TotalTime: 283 ms`, and `WaitTime: 287 ms`; the process remained alive and its clean startup logcat had no fatal, Dart, JNI or registrant errors. The app was force-stopped after verification.
 - Android splash resources were not modified.
+- The [tagged Windows release workflow](https://github.com/nekoium/Allium/actions/runs/46882000823) passed source checks, all 42 tests, packaging and publication. [Release v0.1.1](https://github.com/nekoium/Allium/releases/tag/v0.1.1) contains `Allium-0.1.1-windows-x64.zip` (13,256,303 bytes) and its `.sha256` sidecar; the downloaded ZIP matches SHA-256 `db4d641b4828c8160bf50aca661e557f7a29321acd7e89d41b729eef013fd61b`.
+- The shared Scoop bucket update is commit `df02c47`. The local installation was reinstalled through Windows PowerShell from `nekoium/allium`; `scoop list allium` reports `0.1.1` with source `nekoium`. Installed and published executable hashes both equal `29e0aa74fa5b622a365ff02dedb8b3e8fc68138c8f2c8382ed2bdf970db332ee`; Windows product/file versions report `0.1.1+2`.
 
 ## Toolchain
 
