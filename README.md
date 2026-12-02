@@ -12,7 +12,7 @@ Text, links and images become cards in a compact Plum & Lilac inbox. The same ca
 
 | Windows | Android |
 | --- | --- |
-| ![Allium on Windows with text, link and image cards](docs/images/allium-windows.png) | Screenshot pending device unlock. |
+| ![Allium on Windows with text, link and image cards](docs/images/allium-windows.png) | ![Allium on Android with text, link and image cards](docs/images/allium-android.png) |
 
 ## Get started
 
