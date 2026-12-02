@@ -28,6 +28,21 @@ class PlatformServices with WindowListener, TrayListener {
   bool modal = false;
   bool _notifierReady = false;
   bool _desktopReady = false;
+  bool? _backgroundSync;
+
+  Future<void> updateBackgroundSync({bool force = false}) async {
+    if (!Platform.isAndroid) return;
+    final enabled = store.config.backgroundSync && store.config.hasActiveSync;
+    if (!force && enabled == _backgroundSync) return;
+    // Retry a restricted background start on the next foreground resume only.
+    _backgroundSync = enabled;
+    try {
+      await native.invokeMethod<bool>('backgroundSync', enabled);
+    } catch (_) {
+      _backgroundSync = null;
+      rethrow;
+    }
+  }
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
@@ -191,6 +206,22 @@ class PlatformServices with WindowListener, TrayListener {
     if (image != null && image.isNotEmpty) {
       await store.addImage(image);
       return;
+    }
+    if (Platform.isWindows) {
+      for (final path in await Pasteboard.files()) {
+        final file = File(path);
+        if (!await file.exists()) continue;
+        if (await file.length() > maxImageBytes) {
+          throw const FormatException('Image exceeds 20 MB');
+        }
+        try {
+          await store.addImage(await file.readAsBytes());
+          return;
+        } on FormatException catch (error) {
+          if (error.message != 'Unsupported image') rethrow;
+          // A copied non-image file is not an image import.
+        }
+      }
     }
     final text = await Clipboard.getData(Clipboard.kTextPlain);
     if (text?.text?.trim().isNotEmpty ?? false) {

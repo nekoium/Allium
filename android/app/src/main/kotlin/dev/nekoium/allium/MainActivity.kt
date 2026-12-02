@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.Manifest
 import android.os.Build
+import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,6 +20,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -28,6 +30,12 @@ class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var filesChannel: MethodChannel? = null
+
+    // A foreground service must retain the existing Dart sync isolate after task dismissal.
+    override fun provideFlutterEngine(context: Context): FlutterEngine? =
+        FlutterEngineCache.getInstance().get("allium")
+
+    override fun shouldDestroyEngineWithHost() = false
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -39,9 +47,29 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        FlutterEngineCache.getInstance().put("allium", flutterEngine)
         filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
         filesChannel!!.setMethodCallHandler { call, result ->
-                if (call.method == "deviceName") {
+                if (call.method == "backgroundSync") {
+                    val enabled = call.arguments == true
+                    val service = Intent(this, BackgroundSyncService::class.java)
+                    if (!enabled) {
+                        stopService(service)
+                        result.success(false)
+                    } else if (BackgroundSyncService.running) {
+                        result.success(true)
+                    } else {
+                        try {
+                            startForegroundService(service)
+                            result.success(true)
+                        } catch (_: IllegalStateException) {
+                            // Android restricts background starts/time budgets; retry on resume.
+                            result.success(false)
+                        } catch (_: SecurityException) {
+                            result.success(false)
+                        }
+                    }
+                } else if (call.method == "deviceName") {
                     result.success(Build.MODEL)
                 } else if (call.method == "initNotifications") {
                     val manager = getSystemService(NotificationManager::class.java)

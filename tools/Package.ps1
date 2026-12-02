@@ -1,4 +1,4 @@
-param([string]$Flutter = 'flutter', [ValidatePattern('^[D-Z]$')][string]$BuildDrive = 'Y')
+param([string]$Flutter = 'flutter', [ValidatePattern('^[D-Z]$')][string]$BuildDrive = 'Y', [string]$OutputDirectory = 'dist')
 $ErrorActionPreference = 'Stop'
 Push-Location "$PSScriptRoot/.."
 try {
@@ -18,7 +18,7 @@ try {
     $versionLine = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)'
     if (!$versionLine) { throw 'Missing release version in pubspec.yaml' }
     $version = $versionLine.Matches[0].Groups[1].Value
-    $stage = Join-Path $PWD "dist/stage-$version"
+    $stage = Join-Path $PWD "$OutputDirectory/stage-$version"
     if (Test-Path $stage) { throw "Staging folder already exists: $stage; remove it before repackaging." }
     $folder = Join-Path $stage 'Allium'
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
@@ -67,7 +67,7 @@ try {
             throw "Private data pattern in packaged file: $($file.Name)"
         }
     }
-    $archive = Join-Path $PWD "dist/Allium-$version-windows-x64.zip"
+    $archive = Join-Path $PWD "$OutputDirectory/Allium-$version-windows-x64.zip"
     Compress-Archive -Path $folder -DestinationPath $archive -Force
     $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content "$archive.sha256" -Encoding ascii

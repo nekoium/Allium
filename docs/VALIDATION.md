@@ -84,6 +84,19 @@ Physical camera scanning, live Windows-to-phone pairing/discovery and arbitrary 
 
 Trial evidence and install manifest remain local under `.tmp/trial2-*` and `.tmp/allium.json`; no verification credentials or pairing capabilities are included in this document.
 
+## Trial 3: image import and Android foreground sync (2026-12-02)
+
+- Unsupported local image imports now use Flutter's decoder and become PNG before hashing; PNG/JPEG/GIF/WebP imports retain their original bytes and synchronized blobs retain strict hash/format validation. Both encoded input and normalized PNG are limited to 20 MiB. Windows copied image files are tried before plain text. Codec availability is platform-dependent: HEIC/AVIF/TIFF are supported only where Flutter's native decoder accepts them; non-whitelisted animations import their first frame.
+- Windows secondary activation now emits the normal open event with no informational snackbar; the existing per-user mutex and show/restore/focus implementation remain intact.
+- Android Settings adds Background sync below Notifications. Configuration saves auto-enable it after peer/folder setup unless the user explicitly chose a value. A native dataSync foreground service retains the existing cached Flutter engine in process and uses a low-importance, sound/vibration-free channel. Both timeout callback variants immediately remove the notification and stop the service. Android background-start restrictions, Doze/OEM scheduling, force-stop/process death and Android 15+ dataSync time budgets still apply; this is not an unlimited/restarting background daemon.
+- `dart analyze`: no issues; `dart format --output=none --set-exit-if-changed lib test`: 19 files unchanged; `flutter test --no-pub`: 37 passed. New coverage includes BMP-to-PNG import, invalid/oversized rejection, original-format preservation, Windows copied-file fallback, fresh/migrated configuration defaults, first-peer/folder auto-enable and persisted manual override. One initial parallel run hit the pre-existing UDP discovery test's external-peer interference; rerunning after stopping the local Allium instance passed.
+- Clean/Bootstrap regenerated the Android registrant with JNI/JNI Flutter/scanner entries. Windows release packaging and Android debug builds passed; the existing file_picker/pasteboard legacy Kotlin plugin warning remains. Package output is now selectable through `tools/Package.ps1 -OutputDirectory`, retaining `dist` as its default.
+- Local Scoop installation is `0.1.0-trial.3`; installed executable and release executable SHA-256 both equal `42fb6cce4b9aa6207d49862c2fb2cece439923d24f9bfa7642bbfcbba444d897`. The packaged ZIP under `.tmp/trial3-package/` has SHA-256 `966db8582499cbebdda8956b9520b3cf5364dbd516bd1ede28541d7b961ea71e`. No remote bucket/release changed; no Windows Allium process was left running.
+- The debug APK installed on Android 14 phone `QV7708SZCK` (target SDK 36) and launched cleanly; app-PID logcat had no fatal/Dart/JNI errors. The Settings screenshot confirms the Android-only switch is below Notifications and initially off with no peers. A temporary localhost-only test peer triggered automatic foreground-service startup even with POST_NOTIFICATIONS denied; dumpsys confirmed `isForeground=true`, dataSync type `00000001`, channel `background_sync`, `sound=null`, `vibrate=null` and `defaults=0`.
+- Another worker owned foreground phone acceptance during this run. On the coordinator's instruction, further UI toggle, notification-tap and Activity/task-retention checks were skipped rather than contending for the device. The original private Allium configuration was restored, the temporary peer/backup removed, and Allium was force-stopped without taking foreground UI. Service timeout behavior is implemented/compiled but not time-budget-tested on Android 15+ hardware.
+
+Evidence remains local under `.tmp/trial3-*` and `.tmp/allium.json`; no app keys or pairing capabilities are included here.
+
 ## Remaining manual checks
 
 - Windows shortcut, blur/Escape hiding, staying open after creation, and tray Exit.
@@ -95,4 +108,4 @@ Trial evidence and install manifest remain local under `.tmp/trial2-*` and `.tmp
 - LAN / Tailscale across multiple physical devices, real Syncthing, sleep/resume, interruption and image transfer.
 - Windows 380×548 and narrow Android layouts, keyboards, font scaling and icons against the prototype.
 
-LAN HTTP is plaintext. Android continuous background sync, production signing and store distribution remain outside the validated release scope.
+LAN HTTP is plaintext. Unlimited Android continuous background execution, foreground-service Activity recreation/timeout hardware checks, production signing and store distribution remain outside the validated release scope.

@@ -1,0 +1,132 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:allium/core/model.dart';
+import 'package:allium/core/store.dart';
+import 'package:allium/platform.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
+
+// One red pixel, uncompressed 24-bit Windows BMP including row padding.
+Uint8List bmp() {
+  final bytes = Uint8List(58);
+  final data = ByteData.sublistView(bytes);
+  bytes.setRange(0, 2, [0x42, 0x4d]);
+  data.setUint32(2, 58, Endian.little);
+  data.setUint32(10, 54, Endian.little);
+  data.setUint32(14, 40, Endian.little);
+  data.setInt32(18, 1, Endian.little);
+  data.setInt32(22, 1, Endian.little);
+  data.setUint16(26, 1, Endian.little);
+  data.setUint16(28, 24, Endian.little);
+  data.setUint32(34, 4, Endian.little);
+  bytes[56] = 255;
+  return bytes;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory directory;
+  late CardStore store;
+  setUp(() async {
+    await Directory('.tmp').create(recursive: true);
+    directory = await Directory('.tmp').createTemp('import-');
+    store = CardStore(directory, const Uuid().v4());
+    await store.open();
+  });
+  tearDown(() async {
+    await store.close();
+    await directory.delete(recursive: true);
+  });
+
+  test(
+    'BMP imports as PNG but non-whitelisted sync blobs stay rejected',
+    () async {
+      final card = await store.addImage(bmp());
+      expect(card.image, endsWith('.png'));
+      final bytes = await store.imageFile(card.image!).readAsBytes();
+      expect(imageExtension(bytes), 'png');
+      await expectLater(
+        store.putImage('${'a' * 64}.png', bmp()),
+        throwsFormatException,
+      );
+      expect(store.cards, hasLength(1));
+    },
+  );
+
+  test('invalid and oversized images never produce cards', () async {
+    await expectLater(store.addImage([1, 2, 3]), throwsFormatException);
+    await expectLater(
+      store.addImage(Uint8List(maxImageBytes + 1)),
+      throwsFormatException,
+    );
+    expect(store.cards, isEmpty);
+  });
+
+  test('approved formats keep original bytes', () async {
+    final bytes = [137, 80, 78, 71, 13, 10, 26, 10];
+    final card = await store.addImage(bytes);
+    expect(await store.imageFile(card.image!).readAsBytes(), bytes);
+  });
+
+  test('Windows copied image file falls back from image to files', () async {
+    if (!Platform.isWindows) return;
+    final file = File('${directory.path}/copied.bmp');
+    await file.writeAsBytes(bmp());
+    const channel = MethodChannel('pasteboard');
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'files') return [file.path];
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+    final platform = PlatformServices(store);
+    await platform.paste();
+    expect(calls, ['image', 'files']);
+    expect(store.cards.single.image, endsWith('.png'));
+    await platform.dispose();
+  });
+
+  test(
+    'background sync defaults, automatic enable, and manual override persist',
+    () async {
+      expect(store.config.backgroundSync, isFalse);
+      expect(store.config.backgroundSyncChosen, isFalse);
+      store.config.peers.add(Peer('http://127.0.0.1:9527', 'a' * 32));
+      await store.saveConfig();
+      expect(store.config.backgroundSync, isTrue);
+      expect(store.config.hasActiveSync, isTrue);
+      store.config.chooseBackgroundSync(false);
+      await store.saveConfig();
+      final restored = AppConfig.fromJson(store.config.toJson());
+      expect(restored.backgroundSync, isFalse);
+      expect(restored.backgroundSyncChosen, isTrue);
+      restored.folder = 'content://example/tree/folder';
+      restored.autoEnableBackgroundSync();
+      expect(restored.backgroundSync, isFalse);
+      restored.chooseBackgroundSync(true);
+      expect(restored.backgroundSync, isTrue);
+    },
+  );
+
+  test('folder and migrated peer configuration auto-enable without overriding choice', () {
+    final folder = AppConfig(mode: 'syncthing', folder: 'content://folder');
+    folder.autoEnableBackgroundSync();
+    expect(folder.backgroundSync, isTrue);
+    expect(folder.hasActiveSync, isTrue);
+    folder.mode = 'lan';
+    expect(folder.hasActiveSync, isFalse);
+    final json = AppConfig(peers: [Peer('127.0.0.1:9527', 'a' * 32)]).toJson()
+      ..remove('backgroundSync')
+      ..remove('backgroundSyncChosen');
+    final migrated = AppConfig.fromJson(json)..autoEnableBackgroundSync();
+    expect(migrated.backgroundSync, isTrue);
+    expect(migrated.backgroundSyncChosen, isFalse);
+  });
+}

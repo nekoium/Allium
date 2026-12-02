@@ -70,15 +70,13 @@ void main() {
     },
   );
 
-  testWidgets('repeat launch feedback is an informational snackbar', (
-    tester,
-  ) async {
+  testWidgets('repeat launch silently opens without feedback', (tester) async {
     app = AppController(store, PlatformServices(store));
     await tester.pumpWidget(AlliumApp(controller: app));
-    app.platform.events.add('alreadyRunning');
+    app.platform.events.add('open');
     await tester.pump();
-    expect(find.byType(SnackBar), findsOneWidget);
-    expect(find.text('Allium is already running'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Background sync'), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

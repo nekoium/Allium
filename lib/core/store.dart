@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import 'image_import.dart';
 import 'model.dart';
 
 class CardStore {
@@ -56,6 +57,7 @@ class CardStore {
   }
 
   Future<void> saveConfig() => _serial(() async {
+    config.autoEnableBackgroundSync();
     final file = File(p.join(directory.path, 'config.json'));
     Map<String, dynamic> data = {};
     // A malformed config is surfaced, never overwritten with silent defaults.
@@ -128,7 +130,7 @@ class CardStore {
   });
 
   Future<CardRecord> addImage(List<int> bytes) => _serial(() async {
-    final name = await _putImage(bytes);
+    final name = await _putImage(await importImage(bytes));
     final card = CardRecord(
       id: const Uuid().v4(),
       kind: 'image',

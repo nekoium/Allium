@@ -122,6 +122,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
+        if (Platform.isAndroid)
+          Row(
+            children: [
+              const Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Text('Background sync'),
+                ),
+              ),
+              Switch(
+                value: config.backgroundSync,
+                onChanged: (value) {
+                  setState(() => config.chooseBackgroundSync(value));
+                  unawaited(app.run(app.store.saveConfig));
+                },
+              ),
+            ],
+          ),
         const SizedBox(height: 20),
         _label('Sync'),
         SizedBox(

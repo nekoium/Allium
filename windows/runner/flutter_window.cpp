@@ -130,7 +130,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (message == kAlliumActivateMessage && !native_ready_) {
       activation_pending_ = true;
     } else if (native_channel_) {
-      const char* reason = message == kAlliumActivateMessage ? "alreadyRunning" :
+      const char* reason = message == kAlliumActivateMessage ? "open" :
           (pairing_balloon_ ? "pairing" : "open");
       activation_pending_ = false;
       native_channel_->InvokeMethod("activated",

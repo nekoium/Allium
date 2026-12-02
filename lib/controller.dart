@@ -73,6 +73,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _received = store.received.stream.listen(_notifications.add);
     _changes = store.changes.stream.listen((_) {
       notifyListeners();
+      unawaited(run(platform.updateBackgroundSync));
       if (!_busy) unawaited(tick());
     });
     _platformErrors = platform.errors.stream.listen(errors.add);
@@ -148,7 +149,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     unawaited(run(_updateDiscovery));
-    if (_active) unawaited(tick());
+    if (_active) {
+      unawaited(run(() => platform.updateBackgroundSync(force: true)));
+      unawaited(tick());
+    }
   }
 
   Future<void> close() async {

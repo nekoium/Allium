@@ -34,7 +34,6 @@ class _InboxPageState extends State<InboxPage> {
   final query = TextEditingController();
   final searchFocus = FocusNode();
   StreamSubscription<Object>? errors;
-  StreamSubscription<String>? events;
   bool settings = false;
   AppController get app => widget.controller;
   @override
@@ -42,13 +41,6 @@ class _InboxPageState extends State<InboxPage> {
     super.initState();
     app.addListener(_refresh);
     errors = app.errors.stream.listen(_error);
-    events = app.platform.events.stream.listen((event) {
-      if (mounted && event == 'alreadyRunning') {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Allium is already running')),
-        );
-      }
-    });
     query.addListener(_refresh);
     HardwareKeyboard.instance.addHandler(_key);
   }
@@ -101,7 +93,6 @@ class _InboxPageState extends State<InboxPage> {
     app.removeListener(_refresh);
     app.setSettingsVisible(false);
     unawaited(errors?.cancel());
-    unawaited(events?.cancel());
     query.removeListener(_refresh);
     query.dispose();
     searchFocus.dispose();
