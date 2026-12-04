@@ -21,6 +21,9 @@ class PeerConnectionStatus {
   final PeerConnectionState state;
   final String? address, reason;
   final DateTime? lastSynced;
+  int? get _syncedMinute => lastSynced == null
+      ? null
+      : lastSynced!.millisecondsSinceEpoch ~/ Duration.millisecondsPerMinute;
 }
 
 class _PeerConnection {
@@ -61,8 +64,10 @@ class _PeerConnection {
 }
 
 class PeerSync extends ChangeNotifier {
-  PeerSync(this.store);
+  PeerSync(this.store, {DateTime Function()? clock})
+    : clock = clock ?? DateTime.now;
   final CardStore store;
+  final DateTime Function() clock;
   HttpServer? _server;
   bool _busy = false, _closed = false;
   final Map<String, String> errors = {};
@@ -76,8 +81,14 @@ class PeerSync extends ChangeNotifier {
 
   void _status(Peer peer, PeerConnectionStatus status) {
     if (_closed) return;
+    final previous = statusFor(peer);
     _statuses[_peerId(peer)] = status;
-    notifyListeners();
+    if (previous.state != status.state ||
+        previous.address != status.address ||
+        previous.reason != status.reason ||
+        previous._syncedMinute != status._syncedMinute) {
+      notifyListeners();
+    }
   }
 
   String _reason(Object error) => switch (error) {
@@ -228,14 +239,12 @@ class PeerSync extends ChangeNotifier {
 
   Future<void> _syncPeer(Peer peer) async {
     final previous = statusFor(peer);
-    _status(
-      peer,
-      PeerConnectionStatus(
-        state: PeerConnectionState.syncing,
-        address: previous.address,
-        lastSynced: previous.lastSynced,
-      ),
-    );
+    if (previous.state == PeerConnectionState.waiting) {
+      _status(
+        peer,
+        const PeerConnectionStatus(state: PeerConnectionState.syncing),
+      );
+    }
     _PeerConnection? connection;
     try {
       connection = await _connect(peer);
@@ -287,7 +296,7 @@ class PeerSync extends ChangeNotifier {
         PeerConnectionStatus(
           state: PeerConnectionState.synced,
           address: connection.address,
-          lastSynced: DateTime.now(),
+          lastSynced: clock(),
         ),
       );
     } catch (error) {

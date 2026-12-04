@@ -31,7 +31,8 @@ void main() {
       onRediscovered: () => servers[stores.indexOf(store)].sync(),
     );
     services.add(pairing);
-    final server = PeerSync(store)..pairingHandler = pairing.handle;
+    final server = PeerSync(store, clock: () => now)
+      ..pairingHandler = pairing.handle;
     await server.start(address: InternetAddress.loopbackIPv4, port: 0);
     servers.add(server);
     pairing.self = DeviceInfo(store.deviceId, name, ['127.0.0.1'], server.port);
@@ -182,6 +183,85 @@ void main() {
     expect(servers.first.statusFor(wrong).reason, 'Key rejected');
     expect(await servers.first.verifyPeer(wrong), isNull);
   });
+
+  test('synced background polls notify only for displayed changes', () async {
+    now = DateTime(2026, 12, 5, 12, 34, 10);
+    final a = await device('Desktop'), b = await device('Phone');
+    var peer = Peer(
+      b.self!.addresses.single,
+      b.store.config.key,
+      id: b.store.deviceId,
+    );
+    a.store.config.peers = [peer];
+    final states = <PeerConnectionState>[];
+    servers.first.addListener(
+      () => states.add(servers.first.statusFor(peer).state),
+    );
+    await servers.first.sync();
+    expect(states, [PeerConnectionState.syncing, PeerConnectionState.synced]);
+    states.clear();
+    await a.store.addText('silent background transfer');
+    for (var i = 0; i < 3; i++) {
+      now = now.add(const Duration(seconds: 2));
+      await servers.first.sync();
+      expect(servers.first.statusFor(peer).lastSynced, now);
+    }
+    expect(b.store.cards.single.text, 'silent background transfer');
+    expect(states, isEmpty);
+    now = now.add(const Duration(minutes: 1));
+    await servers.first.sync();
+    expect(states, [PeerConnectionState.synced]);
+    states.clear();
+    final alternate = PeerSync(b.store);
+    servers.add(alternate);
+    await alternate.start(address: InternetAddress.loopbackIPv4, port: 0);
+    peer = Peer('127.0.0.1:${alternate.port}', peer.key, id: peer.id);
+    a.store.config.peers = [peer];
+    await servers.first.sync();
+    expect(states, [PeerConnectionState.synced]);
+    expect(servers.first.statusFor(peer).address, peer.address);
+  });
+
+  test(
+    'offline background retries stay steady until error or recovery',
+    () async {
+      final a = await device('Desktop'), b = await device('Phone');
+      var peer = Peer(b.self!.addresses.single, 'x' * 32, id: b.store.deviceId);
+      a.store.config.peers = [peer];
+      final states = <PeerConnectionState>[];
+      servers.first.addListener(
+        () => states.add(servers.first.statusFor(peer).state),
+      );
+      await servers.first.sync();
+      expect(states, [
+        PeerConnectionState.syncing,
+        PeerConnectionState.offline,
+      ]);
+      expect(servers.first.statusFor(peer).reason, 'Key rejected');
+      states.clear();
+      for (var i = 0; i < 3; i++) {
+        await servers.first.sync();
+      }
+      expect(states, isEmpty);
+      final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final closedPort = closed.port;
+      await closed.close(force: true);
+      peer = Peer('127.0.0.1:$closedPort', peer.key, id: peer.id);
+      a.store.config.peers = [peer];
+      await servers.first.sync();
+      expect(states, [PeerConnectionState.offline]);
+      expect(servers.first.statusFor(peer).reason, 'Unreachable');
+      states.clear();
+      await servers.first.sync();
+      expect(states, isEmpty);
+      peer = Peer(b.self!.addresses.single, b.store.config.key, id: peer.id);
+      a.store.config.peers = [peer];
+      await servers.first.sync();
+      expect(states, [PeerConnectionState.synced]);
+      expect(servers.first.statusFor(peer).reason, isNull);
+      expect(servers.first.errors, isEmpty);
+    },
+  );
 
   test('background UDP refresh authenticates paired identity and changed port before saving', () async {
     final a = await device('Desktop'), b = await device('Phone');
