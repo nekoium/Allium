@@ -2,19 +2,144 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'model.dart';
 import 'store.dart';
 
 const maxMetadataBytes = 32 * 1024 * 1024;
 
-class PeerSync {
+enum PeerConnectionState { waiting, syncing, synced, offline }
+
+class PeerConnectionStatus {
+  const PeerConnectionStatus({
+    this.state = PeerConnectionState.waiting,
+    this.address,
+    this.lastSynced,
+    this.reason,
+  });
+  final PeerConnectionState state;
+  final String? address, reason;
+  final DateTime? lastSynced;
+}
+
+class _PeerConnection {
+  _PeerConnection(this.peer, this.address);
+  final Peer peer;
+  final String address;
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 3)
+    ..idleTimeout = const Duration(seconds: 2);
+  late List<CardRecord> incoming;
+
+  Future<List<int>> request(
+    String method,
+    String path, {
+    List<int>? body,
+    int limit = maxMetadataBytes,
+  }) async {
+    final req = await client
+        .openUrl(method, Uri.parse('$address$path'))
+        .timeout(const Duration(seconds: 4));
+    req.followRedirects = false; // Never forward credentials to redirects.
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${peer.key}');
+    if (body != null) {
+      req.headers.contentType = ContentType.json;
+      req.contentLength = body.length;
+      req.add(body);
+    }
+    final res = await req.close().timeout(const Duration(seconds: 5));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpException(
+        res.statusCode == 401 ? 'Key rejected' : 'HTTP ${res.statusCode}',
+      );
+    }
+    return readLimited(res, limit).timeout(const Duration(seconds: 10));
+  }
+
+  void close() => client.close(force: true);
+}
+
+class PeerSync extends ChangeNotifier {
   PeerSync(this.store);
   final CardStore store;
   HttpServer? _server;
-  bool _busy = false;
+  bool _busy = false, _closed = false;
   final Map<String, String> errors = {};
+  final Map<String, PeerConnectionStatus> _statuses = {};
+  final Set<_PeerConnection> _connections = {};
   Future<void> Function(HttpRequest)? pairingHandler;
   int get port => _server!.port;
+  String _peerId(Peer peer) => peer.id ?? peer.address;
+  PeerConnectionStatus statusFor(Peer peer) =>
+      _statuses[_peerId(peer)] ?? const PeerConnectionStatus();
+
+  void _status(Peer peer, PeerConnectionStatus status) {
+    if (_closed) return;
+    _statuses[_peerId(peer)] = status;
+    notifyListeners();
+  }
+
+  String _reason(Object error) => switch (error) {
+    TimeoutException() => 'Timed out',
+    SocketException() => 'Unreachable',
+    HttpException() => error.message,
+    FormatException() => 'Invalid response',
+    _ => 'Sync failed',
+  };
+
+  Future<_PeerConnection> _connect(Peer peer) {
+    if (_closed) return Future.error(StateError('Sync closed'));
+    final result = Completer<_PeerConnection>();
+    final candidates = peer.addresses
+        .map((a) => _PeerConnection(peer, a))
+        .toList();
+    _connections.addAll(candidates);
+    var remaining = candidates.length;
+    for (final connection in candidates) {
+      unawaited(() async {
+        try {
+          connection.incoming = decodeRecords(
+            await connection.request('GET', '/v1/records'),
+          );
+          if (result.isCompleted) {
+            connection.close();
+            _connections.remove(connection);
+            return;
+          }
+          // Only the winner may exchange data; cancel stalled/failed alternatives.
+          for (final other in candidates) {
+            if (other != connection) {
+              other.close();
+              _connections.remove(other);
+            }
+          }
+          result.complete(connection);
+        } catch (error, stack) {
+          connection.close();
+          _connections.remove(connection);
+          if (--remaining == 0 && !result.isCompleted) {
+            result.completeError(error, stack);
+          }
+        }
+      }());
+    }
+    return result.future;
+  }
+
+  /// A valid authenticated response, not an untrusted UDP packet, proves reachability.
+  Future<String?> verifyPeer(Peer peer) async {
+    _PeerConnection? connection;
+    try {
+      connection = await _connect(peer);
+      return connection.address;
+    } catch (_) {
+      return null;
+    } finally {
+      connection?.close();
+      _connections.remove(connection);
+    }
+  }
 
   Future<void> start({InternetAddress? address, int? port}) async {
     try {
@@ -88,51 +213,34 @@ class PeerSync {
   }
 
   Future<void> sync() async {
-    if (_busy || store.config.mode != 'lan') return;
+    if (_busy || _closed || store.config.mode != 'lan') return;
     _busy = true;
+    final peers = store.config.peers.toList();
+    final ids = peers.map(_peerId).toSet();
+    _statuses.removeWhere((id, _) => !ids.contains(id));
+    errors.removeWhere((address, _) => !peers.any((p) => p.address == address));
     try {
-      await Future.wait(store.config.peers.map(_syncPeer));
+      await Future.wait(peers.map(_syncPeer));
     } finally {
       _busy = false;
     }
   }
 
   Future<void> _syncPeer(Peer peer) async {
-    for (final address in peer.addresses) {
-      if (await _syncAddress(peer, address)) return;
-    }
-  }
-
-  Future<bool> _syncAddress(Peer peer, String address) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 3)
-      ..idleTimeout = const Duration(seconds: 2);
-    Future<List<int>> request(
-      String method,
-      String path, {
-      List<int>? body,
-      int limit = maxMetadataBytes,
-    }) async {
-      final req = await client
-          .openUrl(method, Uri.parse('$address$path'))
-          .timeout(const Duration(seconds: 4));
-      req.followRedirects =
-          false; // Never forward pairing credentials to a redirect.
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${peer.key}');
-      if (body != null) {
-        req.headers.contentType = ContentType.json;
-        req.contentLength = body.length;
-        req.add(body);
-      }
-      final res = await req.close().timeout(const Duration(seconds: 5));
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw HttpException('HTTP ${res.statusCode}');
-      }
-      return readLimited(res, limit).timeout(const Duration(seconds: 10));
-    }
-
+    final previous = statusFor(peer);
+    _status(
+      peer,
+      PeerConnectionStatus(
+        state: PeerConnectionState.syncing,
+        address: previous.address,
+        lastSynced: previous.lastSynced,
+      ),
+    );
+    _PeerConnection? connection;
     try {
-      final incoming = decodeRecords(await request('GET', '/v1/records'));
+      connection = await _connect(peer);
+      final incoming = connection.incoming;
+      final request = connection.request;
       for (final card in incoming) {
         if (card.deleted || card.expired(store.clock()) || card.image == null) {
           continue;
@@ -174,18 +282,40 @@ class PeerSync {
         ),
       );
       errors.remove(peer.address);
-      return true;
-    } catch (e) {
+      _status(
+        peer,
+        PeerConnectionStatus(
+          state: PeerConnectionState.synced,
+          address: connection.address,
+          lastSynced: DateTime.now(),
+        ),
+      );
+    } catch (error) {
       // A sleeping peer is expected; keep local content and retry independently.
-      errors[peer.address] = e.toString();
-      return false;
+      final reason = _reason(error);
+      errors[peer.address] = reason;
+      _status(
+        peer,
+        PeerConnectionStatus(
+          state: PeerConnectionState.offline,
+          lastSynced: previous.lastSynced,
+          reason: reason,
+        ),
+      );
     } finally {
-      client.close(force: true);
+      connection?.close();
+      _connections.remove(connection);
     }
   }
 
   Future<void> close() async {
+    _closed = true;
+    for (final connection in _connections.toList()) {
+      connection.close();
+    }
+    _connections.clear();
     await _server?.close(force: true);
+    dispose();
   }
 }
 

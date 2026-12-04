@@ -6,6 +6,7 @@ import 'package:qr/qr.dart';
 
 import '../controller.dart';
 import '../core/pairing.dart';
+import '../core/sync.dart';
 import 'qr_scanner.dart';
 import 'theme.dart';
 
@@ -52,7 +53,11 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
-  Widget _identity(String name, String addresses) => Column(
+  Widget _identity(
+    String name,
+    String addresses, {
+    PeerConnectionStatus? status,
+  }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text(
@@ -61,14 +66,23 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       const SizedBox(height: 3),
       Text(addresses, style: const TextStyle(fontSize: 13, color: secondary)),
+      if (status != null) ...[
+        const SizedBox(height: 3),
+        PeerStatusIndicator(status: status),
+      ],
     ],
   );
 
-  Widget _device(String name, String addresses, Widget action) => Padding(
+  Widget _device(
+    String name,
+    String addresses,
+    Widget action, {
+    PeerConnectionStatus? status,
+  }) => Padding(
     padding: const EdgeInsets.fromLTRB(4, 6, 0, 10),
     child: Row(
       children: [
-        Expanded(child: _identity(name, addresses)),
+        Expanded(child: _identity(name, addresses, status: status)),
         const SizedBox(width: 8),
         action,
       ],
@@ -296,6 +310,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   unawaited(app.run(app.store.saveConfig));
                 },
               ),
+              status: app.peerStatus(peer),
             ),
         ] else ...[
           _label('Folder'),
@@ -331,6 +346,62 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class PeerStatusIndicator extends StatelessWidget {
+  const PeerStatusIndicator({super.key, required this.status});
+  final PeerConnectionStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = switch (status.state) {
+      PeerConnectionState.waiting => ('Waiting', secondary),
+      PeerConnectionState.syncing => ('Syncing', lilac),
+      PeerConnectionState.synced => ('Synced', plum),
+      PeerConnectionState.offline => ('Offline', secondary),
+    };
+    final endpoint = status.address == null
+        ? null
+        : Uri.parse(status.address!).authority;
+    final time = status.lastSynced?.toLocal();
+    final stamp = time == null
+        ? null
+        : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    final text = [
+      label,
+      if (endpoint != null && status.state == PeerConnectionState.synced)
+        endpoint,
+      if (stamp != null && status.state == PeerConnectionState.synced) stamp,
+    ].join(' · ');
+    return Tooltip(
+      message: status.reason ?? text,
+      child: Semantics(
+        label: text,
+        excludeSemantics: true,
+        child: Row(
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: status.state == PeerConnectionState.syncing
+                      ? secondary
+                      : color,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -18,7 +18,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final CardStore store;
   final PlatformServices platform;
   final errors = StreamController<Object>.broadcast();
-  late final pairing = PairingService(store, onError: errors.add);
+  late final pairing = PairingService(
+    store,
+    onError: errors.add,
+    verifyPeer: (peer) async => _lan?.verifyPeer(peer),
+    onRediscovered: () async {
+      _syncRequested = true;
+      await tick();
+    },
+  );
+  PeerConnectionStatus peerStatus(Peer peer) =>
+      _lan?.statusFor(peer) ?? const PeerConnectionStatus();
+  void _syncChanged() {
+    if (!_closed) notifyListeners();
+  }
+
   bool _settingsVisible = false, _active = true;
   String? _notifiedPairing;
   late final _notifications = NotificationBatcher((batch) {
@@ -66,7 +80,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<void>? _changes;
   StreamSubscription<CardRecord>? _received;
   StreamSubscription<Object>? _platformErrors;
-  bool _busy = false, _closed = false;
+  bool _busy = false, _closed = false, _syncRequested = false;
   String? _reportedFolderError;
 
   Future<void> start() async {
@@ -96,6 +110,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _configureSync() async {
     if (_closed) return;
     await pairing.stop();
+    _lan?.removeListener(_syncChanged);
     await _lan?.close();
     _lan = null;
     await store.saveConfig();
@@ -108,6 +123,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           return;
         }
         _lan = lan;
+        lan.addListener(_syncChanged);
         await _updateDiscovery();
       } catch (e) {
         errors.add(e);
@@ -119,6 +135,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> tick() async {
     if (_busy || _closed) return;
     _busy = true;
+    _syncRequested = false;
     try {
       await store.scan();
       if (store.config.mode == 'lan') {
@@ -134,6 +151,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       }
     } finally {
       _busy = false;
+      if (_syncRequested && !_closed) unawaited(tick());
     }
   }
 
@@ -166,6 +184,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (_configuration != null) await _configuration;
     pairing.removeListener(_pairingChanged);
     await pairing.close();
+    _lan?.removeListener(_syncChanged);
     await _lan?.close();
     await platform.dispose();
     await store.close();

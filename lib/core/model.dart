@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 const ttlMs = 24 * 60 * 60 * 1000;
@@ -143,13 +144,71 @@ String imageExtension(List<int> bytes) {
   throw const FormatException('Unsupported image');
 }
 
+// Keep loopback endpoints for local workflows, but never advertise them.
+int? addressPriority(String host) {
+  final ip = InternetAddress.tryParse(host);
+  if (ip == null) return 40; // Manually configured hostnames remain supported.
+  if (ip.isLinkLocal || ip.isMulticast || host == '0.0.0.0' || host == '::') {
+    return null;
+  }
+  if (ip.isLoopback) return 60;
+  if (ip.type != InternetAddressType.IPv4) return 40;
+  final b = ip.rawAddress;
+  if (b[0] >= 224) return null;
+  if (b[0] == 192 && b[1] == 168) return 0;
+  if (b[0] == 10) return 10;
+  if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) {
+    // Common Docker/WSL bridge gateways; interface names refine local discovery.
+    return b[1] >= 17 && b[2] == 0 && b[3] == 1 ? 50 : 20;
+  }
+  if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return 30;
+  return 40;
+}
+
+bool isTailscaleAddress(String address) =>
+    addressPriority(Uri.parse(normalizeAddress(address)).host) == 30;
+
+List<String> orderedIps(
+  Iterable<String> ips, {
+  Set<String> virtualIps = const {},
+}) {
+  final result = ips
+      .toSet()
+      .where((ip) => addressPriority(ip) != null)
+      .toList();
+  final hasLan = result.any(
+    (ip) => !virtualIps.contains(ip) && addressPriority(ip)! <= 30,
+  );
+  if (hasLan) {
+    result.removeWhere(
+      (ip) => virtualIps.contains(ip) && addressPriority(ip) != 30,
+    );
+  }
+  result.sort((a, b) => addressPriority(a)!.compareTo(addressPriority(b)!));
+  return result;
+}
+
+List<String> orderedAddresses(Iterable<String> addresses) {
+  final result = addresses
+      .map(normalizeAddress)
+      .toSet()
+      .where((address) => addressPriority(Uri.parse(address).host) != null)
+      .toList();
+  result.sort(
+    (a, b) =>
+        addressPriority(Uri.parse(a).host)!
+            .compareTo(addressPriority(Uri.parse(b).host)!),
+  );
+  return result;
+}
+
 class Peer {
   Peer(String address, this.key, {this.id, this.name, List<String>? addresses})
-    : addresses = List.unmodifiable({
-        normalizeAddress(address),
-        ...?addresses?.map(normalizeAddress),
-      }) {
-    if (!pairingKeyPattern.hasMatch(key) ||
+    : addresses = List.unmodifiable(
+        orderedAddresses([address, ...?addresses]),
+      ) {
+    if (this.addresses.isEmpty ||
+        !pairingKeyPattern.hasMatch(key) ||
         (id != null && !idPattern.hasMatch(id!)) ||
         (name != null && (name!.isEmpty || name!.length > 80)) ||
         this.addresses.length > 16) {

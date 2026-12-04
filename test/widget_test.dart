@@ -20,6 +20,13 @@ import 'package:uuid/uuid.dart';
 
 class _RealHttpOverrides extends HttpOverrides {}
 
+class _StatusController extends AppController {
+  _StatusController(super.store, super.platform);
+  PeerConnectionStatus status = const PeerConnectionStatus();
+  @override
+  PeerConnectionStatus peerStatus(Peer peer) => status;
+}
+
 void main() {
   late Directory directory;
   late CardStore store;
@@ -394,6 +401,65 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('paired status stays compact and ordered on narrow screens', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    addTearDown(tester.view.reset);
+    final controller = _StatusController(store, PlatformServices(store));
+    app = controller;
+    store.config.peers.add(
+      Peer(
+        '100.84.12.5:9527',
+        'k' * 32,
+        name: 'Phone with a long paired device name',
+        addresses: ['http://172.20.0.1:9527', 'http://192.168.100.123:9527'],
+      ),
+    );
+    for (final state in PeerConnectionState.values) {
+      controller.status = PeerConnectionStatus(
+        state: state,
+        address: 'http://192.168.100.123:9527',
+        lastSynced: DateTime(2026, 1, 1, 14, 5),
+        reason: state == PeerConnectionState.offline ? 'Unreachable' : null,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: alliumTheme(),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: Scaffold(
+              body: SettingsPage(key: ValueKey(state), controller: controller),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(PeerStatusIndicator));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('192.168.100.123 · 100.84.12.5 · 172.20.0.1'),
+        findsOneWidget,
+      );
+      final label = switch (state) {
+        PeerConnectionState.waiting => 'Waiting',
+        PeerConnectionState.syncing => 'Syncing',
+        PeerConnectionState.synced => 'Synced · 192.168.100.123:9527 · 14:05',
+        PeerConnectionState.offline => 'Offline',
+      };
+      expect(
+        find.descendant(
+          of: find.byType(PeerStatusIndicator),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'incoming pairing shows code and Allow on main screen without Settings',

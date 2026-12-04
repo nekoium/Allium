@@ -27,6 +27,8 @@ void main() {
       store,
       onError: (error) => fail('$error'),
       clock: () => now,
+      verifyPeer: (peer) => servers[stores.indexOf(store)].verifyPeer(peer),
+      onRediscovered: () => servers[stores.indexOf(store)].sync(),
     );
     services.add(pairing);
     final server = PeerSync(store)..pairingHandler = pairing.handle;
@@ -93,6 +95,190 @@ void main() {
     servers.clear();
     stores.clear();
     await directory.delete(recursive: true);
+  });
+
+  test('address policy is shared by discovery, storage and display', () {
+    final ips = [
+      '172.20.0.1',
+      '100.84.12.5',
+      '169.254.10.2',
+      '10.1.2.3',
+      '172.16.10.2',
+      '192.168.1.20',
+      '224.0.0.1',
+      '0.0.0.0',
+    ];
+    const ordered = [
+      '192.168.1.20',
+      '10.1.2.3',
+      '172.16.10.2',
+      '100.84.12.5',
+      '172.20.0.1',
+    ];
+    expect(orderedIps(ips), ordered);
+    final info = DeviceInfo(
+      const Uuid().v4(),
+      'Phone',
+      ips.take(6).toList(),
+      9527,
+    );
+    expect(info.ips, ordered);
+    final peer = Peer(
+      'http://100.84.12.5:9527',
+      'k' * 32,
+      addresses: ips.map((ip) => 'http://$ip:9527').toList(),
+    );
+    expect(peer.addresses.map((a) => Uri.parse(a).host), ordered);
+    expect(peer.displayAddresses, ordered.join(' · '));
+    expect(orderedIps(ips, virtualIps: {'172.20.0.1', '10.1.2.3'}), [
+      '192.168.1.20',
+      '172.16.10.2',
+      '100.84.12.5',
+    ]);
+    expect(
+      orderedIps(['192.168.1.20', '100.84.12.5'], virtualIps: {'100.84.12.5'}),
+      ['192.168.1.20', '100.84.12.5'],
+    );
+    expect(Peer('127.0.0.1:9527', 'k' * 32).address, 'http://127.0.0.1:9527');
+    expect(Peer('localhost:9527', 'k' * 32).address, 'http://localhost:9527');
+    expect(() => Peer('169.254.1.1:9527', 'k' * 32), throwsFormatException);
+  });
+
+  test('concurrent probing skips a stalled first endpoint and keeps winner status', () async {
+    final a = await device('Desktop'), b = await device('Phone');
+    final stalled = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => stalled.close(force: true));
+    final requested = Completer<void>();
+    stalled.listen((request) {
+      if (!requested.isCompleted) requested.complete();
+      // Deliberately never send headers; the reachable candidate must not wait.
+    });
+    final peer = Peer(
+      '127.0.0.1:${stalled.port}',
+      b.store.config.key,
+      id: b.store.deviceId,
+      addresses: b.self!.addresses,
+    );
+    a.store.config.peers.add(peer);
+    final states = <PeerConnectionState>[];
+    servers.first.addListener(
+      () => states.add(servers.first.statusFor(peer).state),
+    );
+    await a.store.addText('race winner');
+    await servers.first.sync().timeout(const Duration(seconds: 2));
+    await requested.future.timeout(const Duration(seconds: 1));
+    expect(b.store.cards.single.text, 'race winner');
+    expect(states, [PeerConnectionState.syncing, PeerConnectionState.synced]);
+    final status = servers.first.statusFor(peer);
+    expect(status.address, b.self!.addresses.single);
+    expect(status.lastSynced, isNotNull);
+    expect(servers.first.errors, isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(servers.first.statusFor(peer).state, PeerConnectionState.synced);
+    final wrong = Peer(b.self!.addresses.single, 'x' * 32);
+    a.store.config.peers = [wrong];
+    await servers.first.sync();
+    expect(servers.first.statusFor(wrong).state, PeerConnectionState.offline);
+    expect(servers.first.statusFor(wrong).reason, 'Key rejected');
+    expect(await servers.first.verifyPeer(wrong), isNull);
+  });
+
+  test('background UDP refresh authenticates paired identity and changed port before saving', () async {
+    final a = await device('Desktop'), b = await device('Phone');
+    a.running = false;
+    await a.setDiscovering(false);
+    await a.start(
+      servers.first.port,
+      'Desktop',
+      discoveryAddress: InternetAddress.loopbackIPv4,
+    );
+    final old = Peer(
+      '192.168.10.99:9527',
+      b.store.config.key,
+      id: b.store.deviceId,
+      name: 'Saved phone',
+      addresses: ['http://100.84.12.5:9527'],
+    );
+    a.store.config.peers.add(old);
+    await a.store.saveConfig();
+    await a.store.addText('rediscovered');
+    final socket = await RawDatagramSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(socket.close);
+    void announce(DeviceInfo info) => socket.send(
+      utf8.encode(
+        jsonEncode({'allium': 1, 'type': 'hello', 'device': info.toJson()}),
+      ),
+      InternetAddress.loopbackIPv4,
+      discoveryPort,
+    );
+    announce(b.self!);
+    for (var i = 0; i < 100 && a.store.config.peers.single == old; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final updated = a.store.config.peers.single;
+    expect(a.discovering, isFalse);
+    expect(a.nearby, isEmpty);
+    expect(updated.id, old.id);
+    expect(updated.name, 'Saved phone');
+    expect(updated.key, old.key);
+    expect(
+      updated.addresses,
+      containsAll([b.self!.addresses.single, 'http://100.84.12.5:9527']),
+    );
+    expect(updated.addresses, isNot(contains(old.address)));
+    for (var i = 0; i < 100 && b.store.cards.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(b.store.cards.single.text, 'rediscovered');
+    final saved = jsonDecode(
+      await File('${a.store.directory.path}/config.json').readAsString(),
+    );
+    expect(
+      saved[a.store.deviceId]['peers'].single['addresses'],
+      updated.addresses,
+    );
+  });
+
+  test('rediscovery ignores wrong keys, unknown IDs and peers removed during verification', () async {
+    final a = await device('Desktop'), b = await device('Phone');
+    await a.setDiscovering(false);
+    final old = Peer(
+      '192.168.10.99:9527',
+      'x' * 32,
+      id: b.store.deviceId,
+      name: 'Saved',
+    );
+    a.store.config.peers.add(old);
+    await a.rediscover(b.self!);
+    expect(a.store.config.peers.single, same(old));
+    await a.rediscover(
+      DeviceInfo(const Uuid().v4(), 'Unknown', b.self!.ips, b.self!.port),
+    );
+    expect(a.store.config.peers.single, same(old));
+    a.store.config.mode = 'syncthing';
+    a.store.config.peers[0] = b.self!.toPeer(b.store.config.key);
+    await a.rediscover(b.self!);
+    expect(a.store.config.peers.single.addresses, b.self!.addresses);
+
+    final gate = Completer<String?>();
+    final guarded = PairingService(
+      a.store,
+      onError: (error) => fail('$error'),
+      verifyPeer: (_) => gate.future,
+    );
+    services.add(guarded);
+    guarded.running = true;
+    a.store.config.mode = 'lan';
+    a.store.config.peers[0] = old;
+    final refresh = guarded.rediscover(b.self!);
+    expect(a.store.config.peers.single, same(old));
+    a.store.config.peers.clear();
+    gate.complete(b.self!.addresses.single);
+    await refresh;
+    expect(a.store.config.peers, isEmpty);
   });
 
   test('legacy peers and multiple address metadata round-trip', () {
@@ -173,7 +359,8 @@ void main() {
       now = now.add(const Duration(seconds: 13));
       expect(a.nearby, isEmpty);
       a.store.config.peers.add(b.self!.toPeer(b.store.config.key));
-      expect(a.acceptAnnouncement(announcement(b.self!)), isNull);
+      expect(a.acceptAnnouncement(announcement(b.self!)), isNotNull);
+      expect(a.nearby, isEmpty);
       expect(a.acceptAnnouncement({'allium': 2}), isNull);
     },
   );
@@ -299,7 +486,11 @@ void main() {
       final a = await device('Desktop'), b = await device('Phone');
       a.running = false;
       a.discovering = false;
-      await a.start(servers.first.port, 'Desktop');
+      await a.start(
+        servers.first.port,
+        'Desktop',
+        discoveryAddress: InternetAddress.loopbackIPv4,
+      );
       expect(a.running, isTrue);
       expect(a.discovering, isFalse);
       final socket = await RawDatagramSocket.bind(

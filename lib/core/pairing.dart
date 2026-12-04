@@ -15,7 +15,7 @@ const pairingLifetime = Duration(minutes: 2);
 
 class DeviceInfo {
   DeviceInfo(this.id, this.name, List<String> ips, this.port)
-    : ips = List.unmodifiable(ips.toSet()) {
+    : ips = List.unmodifiable(orderedIps(ips)) {
     if (!idPattern.hasMatch(id) ||
         name.trim().isEmpty ||
         name.length > 80 ||
@@ -143,10 +143,16 @@ class PairingService extends ChangeNotifier {
   PairingService(
     this.store, {
     required this.onError,
+    this.verifyPeer,
+    this.onRediscovered,
     DateTime Function()? clock,
   }) : clock = clock ?? DateTime.now;
   final CardStore store;
   final void Function(Object) onError;
+  final Future<String?> Function(Peer)? verifyPeer;
+  final Future<void> Function()? onRediscovered;
+  final Map<String, Future<void>> _rediscoveries = {};
+  final Map<String, (String, DateTime)> _verifiedAttempts = {};
   final DateTime Function() clock;
   DeviceInfo? self;
   final Map<String, (DeviceInfo, DateTime)> _nearby = {};
@@ -176,7 +182,11 @@ class PairingService extends ChangeNotifier {
         peer.id == device.id || peer.addresses.any(device.addresses.contains),
   );
 
-  Future<void> start(int port, String name) async {
+  Future<void> start(
+    int port,
+    String name, {
+    InternetAddress? discoveryAddress,
+  }) async {
     if (_closed) return;
     _port = port;
     _name = name;
@@ -190,7 +200,7 @@ class PairingService extends ChangeNotifier {
       await _updateSelf();
       if (!running || _closed || generation != _discoveryGeneration) return;
       final receiver = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
+        discoveryAddress ?? InternetAddress.anyIPv4,
         discoveryPort,
         reuseAddress: true,
       );
@@ -201,6 +211,7 @@ class PairingService extends ChangeNotifier {
       _listen(receiver);
       await _refreshSockets(generation);
       if (!running || _closed || generation != _discoveryGeneration) return;
+      if (store.config.peers.isNotEmpty) _announce();
       _maintenance = Timer.periodic(const Duration(seconds: 3), (_) {
         _expireSession();
         _nearby.removeWhere(
@@ -209,9 +220,18 @@ class PairingService extends ChangeNotifier {
         );
         if (++_beats % 5 == 0) {
           unawaited(
-            _refreshSockets(generation).catchError((Object error) {
-              if (!_closed) onError(error);
-            }),
+            _refreshSockets(generation)
+                .then((_) {
+                  if (running &&
+                      generation == _discoveryGeneration &&
+                      store.config.mode == 'lan' &&
+                      store.config.peers.isNotEmpty) {
+                    _announce();
+                  }
+                })
+                .catchError((Object error) {
+                  if (!_closed) onError(error);
+                }),
           );
         }
         notifyListeners();
@@ -229,13 +249,21 @@ class PairingService extends ChangeNotifier {
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
-    final ips = interfaces
-        .expand((i) => i.addresses)
-        .where((a) => !a.isLoopback && !a.isLinkLocal)
-        .map((a) => a.address)
-        .toSet()
-        .take(16)
-        .toList();
+    final virtual = RegExp(
+      r'virtual|vethernet|wsl|docker|bridge|vmware|vbox|clash|tun|tap',
+      caseSensitive: false,
+    );
+    final ips = orderedIps(
+      interfaces
+          .expand((i) => i.addresses)
+          .where((a) => !a.isLoopback && !a.isLinkLocal)
+          .map((a) => a.address),
+      virtualIps: interfaces
+          .where((i) => virtual.hasMatch(i.name))
+          .expand((i) => i.addresses)
+          .map((a) => a.address)
+          .toSet(),
+    ).take(16).toList();
     if (_closed || generation != _discoveryGeneration) return;
     self = ips.isEmpty ? null : DeviceInfo(store.deviceId, name, ips, port);
     notifyListeners();
@@ -273,6 +301,7 @@ class PairingService extends ChangeNotifier {
     }
     _sockets.clear();
     _nearby.clear();
+    _verifiedAttempts.clear();
     self = null;
     await cancel();
     if (!_closed) notifyListeners();
@@ -344,13 +373,92 @@ class PairingService extends ChangeNotifier {
       return null;
     }
     final device = DeviceInfo.fromJson(data['device']);
-    if (device.id == store.deviceId || isPaired(device)) return null;
+    if (device.id == store.deviceId) return null;
+    if (store.config.peers.any((peer) => peer.id == device.id)) {
+      unawaited(rediscover(device));
+      return device; // Paired devices still need replies when Nearby is closed.
+    }
+    if (isPaired(device)) return null;
     if (discovering) {
       if (_nearby.length >= 64 && !_nearby.containsKey(device.id)) return null;
       _nearby[device.id] = (device, clock());
       notifyListeners();
     }
     return device;
+  }
+
+  Future<void> rediscover(DeviceInfo device) async {
+    if (_closed ||
+        !running ||
+        store.config.mode != 'lan' ||
+        verifyPeer == null) {
+      return;
+    }
+    final peer = store.config.peers.where((p) => p.id == device.id).firstOrNull;
+    if (peer == null) return;
+    final added = device.addresses
+        .where((a) => !peer.addresses.contains(a))
+        .toList();
+    if (added.isEmpty) return;
+    if (_rediscoveries.containsKey(device.id)) return _rediscoveries[device.id];
+    final signature = added.join(',');
+    final previous = _verifiedAttempts[device.id];
+    if (previous != null &&
+        previous.$1 == signature &&
+        clock().difference(previous.$2) < const Duration(seconds: 15)) {
+      return;
+    }
+    _verifiedAttempts[device.id] = (signature, clock());
+    final generation = _discoveryGeneration;
+    final work = () async {
+      try {
+        final verified = await verifyPeer!(
+          Peer(
+            added.first,
+            peer.key,
+            id: peer.id,
+            name: peer.name,
+            addresses: added,
+          ),
+        );
+        if (verified == null ||
+            !added.contains(verified) ||
+            _closed ||
+            !running ||
+            generation != _discoveryGeneration ||
+            store.config.mode != 'lan') {
+          return;
+        }
+        final index = store.config.peers.indexOf(peer);
+        if (index < 0) return; // Removal/re-pairing during verification wins.
+        final addresses = orderedAddresses([
+          verified,
+          ...peer.addresses.where(
+            (a) => isTailscaleAddress(a) || device.addresses.contains(a),
+          ),
+        ]).take(16).toList();
+        store.config.peers[index] = Peer(
+          addresses.first,
+          peer.key,
+          id: peer.id,
+          name: peer.name,
+          addresses: addresses,
+        );
+        await store.saveConfig();
+        if (!_closed && generation == _discoveryGeneration) {
+          notifyListeners();
+          await onRediscovered?.call();
+        }
+      } catch (error) {
+        if (!_closed) onError(error);
+      }
+    }();
+    _rediscoveries[device.id] = work;
+    try {
+      await work;
+    } finally {
+      _rediscoveries.remove(device.id);
+    }
   }
 
   List<int> _announcement(String type) => utf8.encode(
@@ -658,6 +766,7 @@ class PairingService extends ChangeNotifier {
   Future<void> close() async {
     await stop();
     _closed = true;
+    await Future.wait(_rediscoveries.values.toList());
     dispose();
   }
 }
