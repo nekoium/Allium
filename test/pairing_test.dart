@@ -98,6 +98,31 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test(
+    'local IPv4 collection excludes cellular interfaces but keeps Tailscale',
+    () {
+      ({String name, Iterable<InternetAddress> addresses}) interface(
+        String name,
+        List<String> ips,
+      ) => (name: name, addresses: ips.map(InternetAddress.new));
+      expect(
+        localIpv4Addresses([
+          interface('wlan0', ['192.168.1.20']),
+          interface('tailscale0', ['100.84.12.5']),
+          interface('rmnet_data0', ['100.64.0.1']),
+          interface('CCMNI0', ['100.65.0.1']),
+          interface('Pdp_ip0', ['100.66.0.1']),
+          interface('SETH0', ['100.67.0.1']),
+          interface('rmnet0', ['10.10.0.1']),
+          interface('lo', ['127.0.0.1']),
+          interface('ethernet', ['169.254.1.1']),
+          interface('vEthernet', ['172.20.0.1']),
+        ]),
+        ['192.168.1.20', '100.84.12.5'],
+      );
+    },
+  );
+
   test('address policy is shared by discovery, storage and display', () {
     final ips = [
       '172.20.0.1',

@@ -13,6 +13,28 @@ import 'sync.dart';
 const discoveryPort = 9528;
 const pairingLifetime = Duration(minutes: 2);
 
+List<String> localIpv4Addresses(
+  Iterable<({String name, Iterable<InternetAddress> addresses})> interfaces,
+) {
+  final cellular = RegExp(r'^(rmnet|ccmni|pdp|seth)', caseSensitive: false);
+  final local = interfaces.where((i) => !cellular.hasMatch(i.name)).toList();
+  final virtual = RegExp(
+    r'virtual|vethernet|wsl|docker|bridge|vmware|vbox|clash|tun|tap',
+    caseSensitive: false,
+  );
+  return orderedIps(
+    local
+        .expand((i) => i.addresses)
+        .where((a) => !a.isLoopback && !a.isLinkLocal)
+        .map((a) => a.address),
+    virtualIps: local
+        .where((i) => virtual.hasMatch(i.name))
+        .expand((i) => i.addresses)
+        .map((a) => a.address)
+        .toSet(),
+  ).take(16).toList();
+}
+
 class DeviceInfo {
   DeviceInfo(this.id, this.name, List<String> ips, this.port)
     : ips = List.unmodifiable(orderedIps(ips)) {
@@ -249,21 +271,9 @@ class PairingService extends ChangeNotifier {
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
-    final virtual = RegExp(
-      r'virtual|vethernet|wsl|docker|bridge|vmware|vbox|clash|tun|tap',
-      caseSensitive: false,
+    final ips = localIpv4Addresses(
+      interfaces.map((i) => (name: i.name, addresses: i.addresses)),
     );
-    final ips = orderedIps(
-      interfaces
-          .expand((i) => i.addresses)
-          .where((a) => !a.isLoopback && !a.isLinkLocal)
-          .map((a) => a.address),
-      virtualIps: interfaces
-          .where((i) => virtual.hasMatch(i.name))
-          .expand((i) => i.addresses)
-          .map((a) => a.address)
-          .toSet(),
-    ).take(16).toList();
     if (_closed || generation != _discoveryGeneration) return;
     self = ips.isEmpty ? null : DeviceInfo(store.deviceId, name, ips, port);
     notifyListeners();
