@@ -2,13 +2,111 @@
 
 #include <optional>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <flutter/standard_method_codec.h>
 #include "resource.h"
+#include "utils.h"
 
 namespace {
 constexpr UINT kTrayMessage = WM_USER + 1;
 // tray_manager 0.5.2 owns icon 1 on the runner HWND; only modify its balloon.
 constexpr UINT kTrayId = 1;
+constexpr int kToggleHotkey = 0xA11;
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kApprovedKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+constexpr wchar_t kStartupName[] = L"Allium";
+
+std::wstring Wide(const std::string& value) {
+  const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+      static_cast<int>(value.size()), nullptr, 0);
+  if (size <= 0) return {};
+  std::wstring text(size, L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+      static_cast<int>(value.size()), text.data(), size);
+  return text;
+}
+
+LSTATUS SetStartup(bool enabled) {
+  if (!enabled) {
+    const auto status = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kStartupName);
+    return status == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : status;
+  }
+  std::wstring path(32768, L'\0');
+  const auto size = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!size || size >= path.size()) return GetLastError();
+  path.resize(size);
+  const auto command = L"\"" + path + L"\" --startup";
+  HKEY run = nullptr;
+  const auto opened = RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr,
+      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &run, nullptr);
+  if (opened != ERROR_SUCCESS) return opened;
+  const auto status = RegSetValueExW(run, kStartupName, 0, REG_SZ,
+      reinterpret_cast<const BYTE*>(command.c_str()),
+      static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+  RegCloseKey(run);
+  return status;
+}
+
+bool StartupBlocked() {
+  // Match Myosotis: StartupApproved is undocumented; only interpret its known disabled record.
+  DWORD record[3]{};
+  DWORD size = sizeof(record);
+  return RegGetValueW(HKEY_CURRENT_USER, kApprovedKey, kStartupName,
+      RRF_RT_REG_BINARY, nullptr, record, &size) == ERROR_SUCCESS &&
+      size == sizeof(record) && record[0] == 3;
+}
+
+flutter::EncodableList DropPaths(HDROP drop) {
+  flutter::EncodableList paths;
+  if (!drop) return paths;
+  const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+  for (UINT i = 0; i < count; ++i) {
+    const auto length = DragQueryFileW(drop, i, nullptr, 0);
+    std::wstring path(length + 1, L'\0');
+    if (DragQueryFileW(drop, i, path.data(), length + 1)) {
+      paths.emplace_back(Utf8FromUtf16(path.c_str()));
+    }
+  }
+  return paths;
+}
+
+bool CopyFileDrop(HWND window, const std::wstring& path) {
+  if (path.empty() || path.find(L'\0') != std::wstring::npos) return false;
+  const DWORD attributes = GetFileAttributesW(path.c_str());
+  if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+  HGLOBAL files = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT,
+      sizeof(DROPFILES) + (path.size() + 2) * sizeof(wchar_t));
+  HGLOBAL effect = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+  if (!files || !effect) {
+    if (files) GlobalFree(files);
+    if (effect) GlobalFree(effect);
+    return false;
+  }
+  auto* drop = static_cast<DROPFILES*>(GlobalLock(files));
+  auto* operation = static_cast<DWORD*>(GlobalLock(effect));
+  bool copied = false;
+  if (drop && operation) {
+    drop->pFiles = sizeof(DROPFILES);
+    drop->fWide = TRUE;
+    path.copy(reinterpret_cast<wchar_t*>(drop + 1), path.size());
+    *operation = DROPEFFECT_COPY;
+  }
+  if (drop) GlobalUnlock(files);
+  if (operation) GlobalUnlock(effect);
+  const auto preferred = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+  if (drop && operation && preferred && OpenClipboard(window)) {
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, files)) {
+      files = nullptr;  // The clipboard now owns this handle.
+      copied = true;   // CF_HDROP alone also defaults to a copy.
+      if (SetClipboardData(preferred, effect)) effect = nullptr;
+    }
+    CloseClipboard();
+  }
+  if (files) GlobalFree(files);
+  if (effect) GlobalFree(effect);
+  return copied;
+}
 
 std::wstring BalloonText(const flutter::EncodableMap& args, const char* key,
                          size_t limit) {
@@ -16,12 +114,7 @@ std::wstring BalloonText(const flutter::EncodableMap& args, const char* key,
   if (it == args.end()) return {};
   auto value = std::get_if<std::string>(&it->second);
   if (!value) return {};
-  int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value->data(),
-      static_cast<int>(value->size()), nullptr, 0);
-  if (size <= 0) return {};
-  std::wstring text(size, L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value->data(),
-      static_cast<int>(value->size()), text.data(), size);
+  auto text = Wide(*value);
   if (text.size() > limit) {
     text.resize(limit);
     if (text.back() >= 0xD800 && text.back() <= 0xDBFF) text.pop_back();
@@ -32,8 +125,8 @@ std::wstring BalloonText(const flutter::EncodableMap& args, const char* key,
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool start_hidden)
+    : project_(project), start_hidden_(start_hidden) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -57,7 +150,46 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "dev.nekoium.allium/files",
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() == "initNotifications") {
+    if (call.method_name() == "registerHotkey") {
+      if (!hotkey_registered_) {
+        hotkey_registered_ = RegisterHotKey(GetHandle(), kToggleHotkey,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q');
+      }
+      if (hotkey_registered_) result->Success();
+      else result->Error("hotkey", "Ctrl+Alt+Q is unavailable");
+    } else if (call.method_name() == "clipboardFiles") {
+      flutter::EncodableList paths;
+      if (IsClipboardFormatAvailable(CF_HDROP)) {
+        if (!OpenClipboard(GetHandle())) {
+          result->Error("clipboard", "Cannot read files from the clipboard");
+          return;
+        }
+        paths = DropPaths(static_cast<HDROP>(GetClipboardData(CF_HDROP)));
+        CloseClipboard();
+      }
+      result->Success(flutter::EncodableValue(paths));
+    } else if (call.method_name() == "copyFile") {
+      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (path && CopyFileDrop(GetHandle(), Wide(*path))) result->Success();
+      else result->Error("clipboard", "Cannot copy file to the clipboard");
+    } else if (call.method_name() == "getStartup") {
+      const auto status = RegGetValueW(HKEY_CURRENT_USER, kRunKey, kStartupName,
+          RRF_RT_REG_SZ, nullptr, nullptr, nullptr);
+      if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND) {
+        result->Error("startup", "Cannot read startup registration", flutter::EncodableValue(static_cast<int>(status)));
+      } else {
+        const bool enabled = status == ERROR_SUCCESS;
+        result->Success(flutter::EncodableValue(flutter::EncodableMap{
+            {flutter::EncodableValue("enabled"), flutter::EncodableValue(enabled)},
+            {flutter::EncodableValue("blocked"), flutter::EncodableValue(enabled && StartupBlocked())},
+        }));
+      }
+    } else if (call.method_name() == "setStartup") {
+      const auto* enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+      const auto status = enabled ? SetStartup(*enabled) : ERROR_INVALID_PARAMETER;
+      if (status == ERROR_SUCCESS) result->Success();
+      else result->Error("startup", "Cannot change startup registration", flutter::EncodableValue(static_cast<int>(status)));
+    } else if (call.method_name() == "initNotifications") {
       native_ready_ = true;
       result->Success();
       if (activation_pending_) PostMessageW(GetHandle(), kAlliumActivateMessage, 0, 0);
@@ -96,10 +228,11 @@ bool FlutterWindow::OnCreate() {
     }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  DragAcceptFiles(GetHandle(), TRUE);
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  if (!start_hidden_) {
+    flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -110,6 +243,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle()) {
+    if (hotkey_registered_) UnregisterHotKey(GetHandle(), kToggleHotkey);
+    hotkey_registered_ = false;
+    DragAcceptFiles(GetHandle(), FALSE);
+  }
   native_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -122,6 +260,23 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_DESTROY && hotkey_registered_) {
+    UnregisterHotKey(hwnd, kToggleHotkey);
+    hotkey_registered_ = false;
+  }
+  if (message == WM_HOTKEY && wparam == kToggleHotkey && native_channel_) {
+    native_channel_->InvokeMethod("toggleWindow", nullptr);
+    return 0;
+  }
+  if (message == WM_DROPFILES) {
+    const auto drop = reinterpret_cast<HDROP>(wparam);
+    const auto paths = DropPaths(drop);
+    DragFinish(drop);
+    if (native_channel_ && !paths.empty()) {
+      native_channel_->InvokeMethod("droppedFiles", std::make_unique<flutter::EncodableValue>(paths));
+    }
+    return 0;
+  }
   // Handle our activation and balloon click before tray_manager consumes its message.
   if (message == kAlliumActivateMessage ||
       (message == kTrayMessage && wparam == kTrayId && lparam == NIN_BALLOONUSERCLICK)) {

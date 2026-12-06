@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import 'model.dart';
 import 'store.dart';
 
 const maxMetadataBytes = 32 * 1024 * 1024;
+const _filesCapability = 'x-allium-files';
 
 enum PeerConnectionState { waiting, syncing, synced, offline }
 
@@ -34,6 +36,49 @@ class _PeerConnection {
     ..connectionTimeout = const Duration(seconds: 3)
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
+  bool supportsFiles = false;
+
+  Future<HttpClientRequest> _open(String method, String path) async {
+    final req = await client
+        .openUrl(method, Uri.parse('$address$path'))
+        .timeout(const Duration(seconds: 4));
+    req.followRedirects = false; // Never forward credentials to redirects.
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${peer.key}');
+    req.headers.set(_filesCapability, '1');
+    return req;
+  }
+
+  Future<HttpClientResponse> _response(HttpClientRequest req) async {
+    final res = await req.close().timeout(const Duration(seconds: 5));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpException(
+        res.statusCode == 401 ? 'Key rejected' : 'HTTP ${res.statusCode}',
+      );
+    }
+    return res;
+  }
+
+  Future<HttpClientResponse?> downloadFile(String name) async {
+    final req = await _open('GET', '/v1/files/$name');
+    final res = await req.close().timeout(const Duration(seconds: 5));
+    if (res.statusCode == HttpStatus.notFound) {
+      await res.drain<void>().timeout(const Duration(seconds: 5));
+      return null;
+    }
+    if (res.statusCode != HttpStatus.ok || res.contentLength > maxFileBytes) {
+      throw const FormatException('Invalid file response');
+    }
+    return res;
+  }
+
+  Future<void> uploadFile(String name, File file) async {
+    final req = await _open('PUT', '/v1/files/$name');
+    req.contentLength = await file.length();
+    await req.addStream(file.openRead()).timeout(const Duration(seconds: 30));
+    await (await _response(req))
+        .drain<void>()
+        .timeout(const Duration(seconds: 5));
+  }
 
   Future<List<int>> request(
     String method,
@@ -41,21 +86,15 @@ class _PeerConnection {
     List<int>? body,
     int limit = maxMetadataBytes,
   }) async {
-    final req = await client
-        .openUrl(method, Uri.parse('$address$path'))
-        .timeout(const Duration(seconds: 4));
-    req.followRedirects = false; // Never forward credentials to redirects.
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${peer.key}');
+    final req = await _open(method, path);
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.contentLength = body.length;
       req.add(body);
     }
-    final res = await req.close().timeout(const Duration(seconds: 5));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw HttpException(
-        res.statusCode == 401 ? 'Key rejected' : 'HTTP ${res.statusCode}',
-      );
+    final res = await _response(req);
+    if (method == 'GET' && path == '/v1/records') {
+      supportsFiles = res.headers.value(_filesCapability) == '1';
     }
     return readLimited(res, limit).timeout(const Duration(seconds: 10));
   }
@@ -70,6 +109,7 @@ class PeerSync extends ChangeNotifier {
   final DateTime Function() clock;
   HttpServer? _server;
   bool _busy = false, _closed = false;
+  int _fileUploads = 0;
   final Map<String, String> errors = {};
   final Map<String, PeerConnectionStatus> _statuses = {};
   final Set<_PeerConnection> _connections = {};
@@ -176,16 +216,62 @@ class PeerSync extends ChangeNotifier {
         request.response.statusCode = HttpStatus.unauthorized;
       } else if (request.uri.path == '/v1/records' && request.method == 'GET') {
         request.response.headers.contentType = ContentType.json;
+        request.response.headers.set(_filesCapability, '1');
+        final files = request.headers.value(_filesCapability) == '1';
+        final records = <CardRecord>[];
+        for (final record in store.records) {
+          if (record.kind != 'file' ||
+              (files &&
+                  (record.file == null ||
+                      !record.expired(store.clock()) &&
+                          await store.attachmentFile(record.file!).exists()))) {
+            records.add(record);
+          }
+        }
         request.response.write(
-          jsonEncode(store.records.map((r) => r.toJson()).toList()),
+          jsonEncode(records.map((r) => r.toJson()).toList()),
         );
       } else if (request.uri.path == '/v1/records' &&
           request.method == 'POST') {
         final records = decodeRecords(
           await readLimited(request, maxMetadataBytes),
         );
-        await store.merge(records);
+        final ready = <CardRecord>[];
+        for (final card in records) {
+          if (card.file == null ||
+              await store.attachmentFile(card.file!).exists()) {
+            ready.add(card);
+          }
+        }
+        await store.merge(ready);
         request.response.statusCode = HttpStatus.noContent;
+      } else if (request.uri.path.startsWith('/v1/files/')) {
+        final name = request.uri.path.substring('/v1/files/'.length);
+        final file = store.attachmentFile(name);
+        if (request.method == 'PUT') {
+          if (request.contentLength > maxFileBytes) {
+            throw RangeError('Request too large');
+          }
+          if (_fileUploads >= 4) {
+            request.response.statusCode = HttpStatus.serviceUnavailable;
+            return;
+          }
+          _fileUploads++;
+          try {
+            await store.putAttachment(name, request);
+            request.response.statusCode = HttpStatus.noContent;
+          } finally {
+            _fileUploads--;
+          }
+        } else if (request.method == 'GET' &&
+            store.cards.any((c) => c.file == name) &&
+            await file.exists()) {
+          request.response.headers.contentType = ContentType.binary;
+          request.response.contentLength = await file.length();
+          await request.response.addStream(file.openRead());
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
       } else if (request.method == 'PUT' &&
           request.uri.path.startsWith('/v1/images/')) {
         final name = request.uri.path.substring('/v1/images/'.length);
@@ -250,13 +336,23 @@ class PeerSync extends ChangeNotifier {
       connection = await _connect(peer);
       final incoming = connection.incoming;
       final request = connection.request;
+      final missing = <String>{};
       for (final card in incoming) {
-        if (card.deleted || card.expired(store.clock()) || card.image == null) {
-          continue;
-        }
+        if (card.deleted || card.expired(store.clock())) continue;
         final old = store.records.where((r) => r.id == card.id).firstOrNull;
         if (old != null && winner(old, card).deleted) continue;
-        if (!await store.imageFile(card.image!).exists()) {
+        if (card.file case final name?) {
+          if (!await store.attachmentFile(name).exists()) {
+            final stream = await connection.downloadFile(name);
+            if (stream == null) {
+              missing.add(card.id);
+            } else {
+              await store.putAttachment(name, stream);
+            }
+          }
+        }
+        if (card.image != null &&
+            !await store.imageFile(card.image!).exists()) {
           await store.putImage(
             card.image!,
             await request(
@@ -267,12 +363,20 @@ class PeerSync extends ChangeNotifier {
           );
         }
       }
-      await store.merge(incoming);
+      await store.merge(incoming.where((card) => !missing.contains(card.id)));
+      final supportsFiles = connection.supportsFiles;
       final remoteImages = incoming
           .where((c) => !c.deleted)
           .map((c) => c.image)
           .toSet();
+      final remoteFiles = incoming.map((c) => c.file).nonNulls.toSet();
       for (final card in store.cards) {
+        if (supportsFiles && card.file != null && remoteFiles.add(card.file!)) {
+          final file = store.attachmentFile(card.file!);
+          if (await file.exists()) {
+            await connection.uploadFile(card.file!, file);
+          }
+        }
         if (card.image != null &&
             !remoteImages.contains(card.image) &&
             await store.imageFile(card.image!).exists()) {
@@ -287,7 +391,12 @@ class PeerSync extends ChangeNotifier {
         'POST',
         '/v1/records',
         body: utf8.encode(
-          jsonEncode(store.records.map((r) => r.toJson()).toList()),
+          jsonEncode(
+            store.records
+                .where((r) => supportsFiles || r.kind != 'file')
+                .map((r) => r.toJson())
+                .toList(),
+          ),
         ),
       );
       errors.remove(peer.address);
@@ -353,6 +462,9 @@ abstract class SyncFolder {
   Future<List<int>?> read(String relativePath);
   Future<void> write(String relativePath, List<int> bytes);
   Future<void> delete(String relativePath);
+  Future<Stream<List<int>>?> readAttachment(String name);
+  Future<void> writeAttachment(String name, File source);
+  Future<void> pruneAttachments(Set<String> retained);
 }
 
 class DirectorySyncFolder implements SyncFolder {
@@ -388,10 +500,53 @@ class DirectorySyncFolder implements SyncFolder {
     final file = File('${directory.path}/$relativePath');
     if (await file.exists()) await file.delete();
   }
+
+  File _attachment(String name) => File('${directory.path}/files/$name');
+
+  @override
+  Future<Stream<List<int>>?> readAttachment(String name) async {
+    final file = _attachment(name);
+    return await file.exists() ? file.openRead() : null;
+  }
+
+  @override
+  Future<void> writeAttachment(String name, File source) async {
+    final file = _attachment(name);
+    if (await file.exists()) return;
+    await file.parent.create(recursive: true);
+    final temp = File('${file.path}.${const Uuid().v4()}.tmp');
+    try {
+      await source.copy(temp.path);
+      try {
+        await temp.rename(file.path);
+      } on FileSystemException {
+        if (!await file.exists()) rethrow;
+      }
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
+  }
+
+  @override
+  Future<void> pruneAttachments(Set<String> retained) async {
+    for (final name in await list('files')) {
+      if (!filePattern.hasMatch(name) || retained.contains(name)) continue;
+      final file = _attachment(name);
+      try {
+        if (DateTime.now().difference(await file.lastModified()).inMinutes >=
+            5) {
+          await file.delete();
+        }
+      } on PathNotFoundException {
+        // A concurrent sync already removed it.
+      }
+    }
+  }
 }
 
 Future<void> syncFolder(CardStore store, SyncFolder folder) async {
   final incoming = <CardRecord>[];
+  final retained = <String>{};
   for (final name in await folder.list('cards')) {
     if (!name.endsWith('.json') ||
         !idPattern.hasMatch(name.substring(0, name.length - 5))) {
@@ -415,7 +570,17 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
         // Metadata can precede the original image during a Syncthing transfer.
         if (image != null) await store.putImage(card.image!, image);
       }
+      if (card.file case final name?) {
+        retained.add(name);
+        if (!await store.attachmentFile(name).exists()) {
+          final stream = await folder.readAttachment(name);
+          if (stream == null) continue;
+          await store.putAttachment(name, stream);
+        }
+      }
       incoming.add(card);
+    } on RangeError {
+      // Oversized attachments are never imported.
     } on FormatException {
       // Leave partial/conflict JSON untouched; retry on the next scan.
     }
@@ -443,6 +608,13 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       }
     }
     if (card.expired(store.clock())) continue;
+    if (card.file case final name?) {
+      final file = store.attachmentFile(name);
+      if (!await file.exists()) continue;
+      retained.add(name);
+      await folder.writeAttachment(name, file);
+    }
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
+  await folder.pruneAttachments(retained);
 }

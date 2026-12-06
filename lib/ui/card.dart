@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +15,9 @@ class InboxCard extends StatefulWidget {
     super.key,
     required this.card,
     required this.store,
-    required this.onCopy,
+    this.onCopy,
+    this.onDownload,
+    this.onShare,
     required this.onDelete,
     required this.onEdit,
     required this.onError,
@@ -25,7 +26,8 @@ class InboxCard extends StatefulWidget {
   final CardRecord card;
   final CardStore store;
   final int index;
-  final VoidCallback onCopy, onDelete;
+  final VoidCallback? onCopy, onDownload, onShare;
+  final VoidCallback onDelete;
   final Future<void> Function(String) onEdit;
   final void Function(Object) onError;
   @override
@@ -36,7 +38,8 @@ class _InboxCardState extends State<InboxCard> {
   final controller = TextEditingController();
   final focus = FocusNode();
   final List<TapGestureRecognizer> recognizers = [];
-  bool editing = false;
+  bool editing = false, expanded = false;
+  static const previewLines = 6;
   double? editingHeight;
   @override
   void initState() {
@@ -110,54 +113,79 @@ class _InboxCardState extends State<InboxCard> {
 
   Widget _text() => LayoutBuilder(
     builder: (context, constraints) {
+      final text = widget.card.text!;
       final painter = TextPainter(
-        text: TextSpan(
-          text: widget.card.text!.isEmpty ? ' ' : widget.card.text,
-          style: cardTextStyle,
-        ),
-        textDirection: TextDirection.ltr,
+        text: TextSpan(text: text.isEmpty ? ' ' : text, style: cardTextStyle),
+        textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
+        maxLines: previewLines,
+        ellipsis: '…',
       )..layout(maxWidth: constraints.maxWidth);
+      final canExpand = painter.didExceedMaxLines;
+      final collapsed = canExpand && !expanded;
+      if (canExpand && expanded) {
+        painter.maxLines = null;
+        painter.ellipsis = null;
+        painter.layout(maxWidth: constraints.maxWidth);
+      }
       final height = painter.height;
       painter.dispose();
-      return SizedBox(
-        height: editingHeight ?? height,
-        width: double.infinity,
-        child: editing
-            ? TextField(
-                controller: controller,
-                focusNode: focus,
-                style: cardTextStyle,
-                strutStyle: const StrutStyle(fontSize: 15, height: 23 / 15),
-                expands: true,
-                minLines: null,
-                maxLines: null,
-                textAlignVertical: TextAlignVertical.top,
-                decoration: const InputDecoration(
-                  border: InputBorder.none,
-                  isCollapsed: true,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                onTapOutside: (_) => focus.unfocus(),
-              )
-            : GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  controller.text = widget.card.text!;
-                  controller.selection = TextSelection.collapsed(
-                    offset: controller.text.length,
-                  );
-                  setState(() {
-                    editing = true;
-                    editingHeight = height;
-                  });
-                  focus.requestFocus();
-                },
-                child: Text.rich(
-                  TextSpan(children: _linkify(widget.card.text!)),
-                  style: cardTextStyle,
-                ),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: editingHeight ?? height,
+            width: double.infinity,
+            child: editing
+                ? TextField(
+                    controller: controller,
+                    focusNode: focus,
+                    style: cardTextStyle,
+                    strutStyle: const StrutStyle(fontSize: 15, height: 23 / 15),
+                    expands: true,
+                    minLines: null,
+                    maxLines: null,
+                    textAlignVertical: TextAlignVertical.top,
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isCollapsed: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    onTapOutside: (_) => focus.unfocus(),
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      controller.text = text;
+                      controller.selection = TextSelection.collapsed(
+                        offset: text.length,
+                      );
+                      setState(() {
+                        editing = true;
+                        editingHeight = height;
+                      });
+                      focus.requestFocus();
+                    },
+                    child: Text.rich(
+                      TextSpan(children: _linkify(text)),
+                      style: cardTextStyle,
+                      maxLines: collapsed ? previewLines : null,
+                      overflow: collapsed ? TextOverflow.ellipsis : null,
+                    ),
+                  ),
+          ),
+          if (canExpand)
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                visualDensity: VisualDensity.compact,
               ),
+              onPressed: editing
+                  ? null
+                  : () => setState(() => expanded = !expanded),
+              child: Text(expanded ? 'Show less' : 'Show more'),
+            ),
+        ],
       );
     },
   );
@@ -229,7 +257,6 @@ class _InboxCardState extends State<InboxCard> {
     );
     final timestamp =
         '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
-    final download = Platform.isAndroid && widget.card.kind == 'image';
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -248,7 +275,28 @@ class _InboxCardState extends State<InboxCard> {
         children: [
           Padding(
             padding: const EdgeInsets.only(right: 8, bottom: 8),
-            child: widget.card.kind == 'text' ? _text() : _image(),
+            child: switch (widget.card.kind) {
+              'text' => _text(),
+              'image' => _image(),
+              _ => Row(
+                children: [
+                  const Icon(
+                    Icons.insert_drive_file_outlined,
+                    size: 21,
+                    color: secondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.card.name!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: cardTextStyle,
+                    ),
+                  ),
+                ],
+              ),
+            },
           ),
           Row(
             children: [
@@ -268,15 +316,28 @@ class _InboxCardState extends State<InboxCard> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: download ? 'Download' : 'Copy',
-                onPressed: widget.onCopy,
-                icon: Icon(
-                  download ? Icons.download_outlined : Icons.content_copy,
-                  size: 19,
-                  color: plum,
+              if (widget.onCopy != null)
+                IconButton(
+                  tooltip: 'Copy',
+                  onPressed: widget.onCopy,
+                  icon: const Icon(Icons.content_copy, size: 19, color: plum),
                 ),
-              ),
+              if (widget.onDownload != null)
+                IconButton(
+                  tooltip: 'Download',
+                  onPressed: widget.onDownload,
+                  icon: const Icon(
+                    Icons.download_outlined,
+                    size: 19,
+                    color: plum,
+                  ),
+                ),
+              if (widget.onShare != null)
+                IconButton(
+                  tooltip: 'Share',
+                  onPressed: widget.onShare,
+                  icon: const Icon(Icons.share_outlined, size: 19),
+                ),
               IconButton(
                 tooltip: 'Delete',
                 onPressed: widget.onDelete,

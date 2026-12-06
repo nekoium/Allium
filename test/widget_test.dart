@@ -74,7 +74,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Peers'), findsOneWidget);
       expect(find.text('Notifications'), findsOneWidget);
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
       await tester.pumpWidget(const SizedBox());
     },
   );

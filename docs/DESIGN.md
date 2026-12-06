@@ -8,7 +8,7 @@ This document defines the product requirements, interactions, visual language, a
 
 - **Platforms:** Windows and Android.
 - **Sync:** Syncthing and LAN / Tailscale. Settings and pending content remain local, so cards can be created and edited offline and synced after reconnecting.
-- **Content:** text, including links, and images. The attachment button accepts images; general file attachments are deferred.
+- **Content:** text, including links, images, and files. Attach accepts multiple files. Attachments share the existing 20 MiB per-item limit.
 - **Presentation and retention:** a lightweight Material 3 card stream with immediate search filtering. The search field also creates quick notes. Cards expire after 24 hours by default.
 - **Outside the first version:** hosted cloud accounts, a separate web application, and automatic background replacement of the system clipboard.
 
@@ -16,11 +16,11 @@ This document defines the product requirements, interactions, visual language, a
 
 ### Search, quick notes, and creation
 
-The top bar uses the placeholder `Search`, without explanatory copy. When empty, it shows **Paste** and **Attach** buttons. Paste creates a card from clipboard content; Attach adds images.
+The top bar uses the placeholder `Search`, without explanatory copy. When empty, it shows **Paste** and **Attach** buttons. Paste creates cards from clipboard content; Attach adds files, including images. Drop files into the inbox to add them without a picker.
 
 Typing immediately filters the stream. The trailing actions become **Create card (↵)** followed by **Clear (✕)**. On Windows, Enter creates a card and Shift+Enter inserts a newline. On Android, the keyboard's Enter inserts a newline; the ↵ button submits. Submission clears the field and restores Paste and Attach.
 
-Clear empties the field and removes focus, dismissing the mobile keyboard. On Windows, Ctrl+V creates a card when the search field is not focused. Android also receives text and images through the system share sheet.
+Clear empties the field and removes focus, dismissing the mobile keyboard. On Windows, Ctrl+V creates a card when the search field is not focused. Android also receives text, images and files through the system share sheet.
 
 ### Window visibility
 
@@ -30,7 +30,7 @@ Creating or pasting a card keeps the window open so the user can inspect it, add
 
 Clicking a link opens it in the default browser. Clicking the remaining area of a text card starts borderless editing in place, preserving the card's dimensions and layout when entering edit mode. Clicking an image opens a larger preview.
 
-Text cards have adjacent **Copy** and **Delete** buttons on both platforms. Windows image cards use Copy to write the image to the clipboard. Android image cards replace Copy with **Download**, saving to the system Downloads folder rather than the photo gallery. Future non-image attachments should use the same download interaction. Delete removes a single card immediately.
+Notes longer than six rendered lines show **Show more**. Text cards use **Copy** on both platforms. Windows image cards use Copy, while Android image cards use **Download**. File cards download to the system Downloads folder; Windows file cards also copy to the Explorer clipboard. A transient message shows the saved location. Android cards add **Share** next to Copy or Download. **Delete** removes a single card immediately.
 
 ### Ordering and expiry
 
@@ -66,7 +66,7 @@ The header contains the Allium icon/name and Settings, with extra top spacing on
 
 ## Shared data decisions
 
-Local JSON and original image files are the common storage format. Settings include sync mode, multiple peers, notification preferences, and device-specific configuration. Offline creation, editing, and storage continue while peers sleep or disconnect.
+Local JSON and original attachment bytes are the common storage format. Settings include sync mode, multiple peers, notification preferences, and device-specific configuration. Offline creation, editing, and storage continue while peers sleep or disconnect.
 
 Syncthing exchanges files using this model. LAN / Tailscale reads the same records and images and supports multiple peers, avoiding a separate data format for each transport.
 

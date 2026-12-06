@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
-import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:pasteboard/pasteboard.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -18,11 +18,14 @@ import 'core/sync.dart';
 const native = MethodChannel('dev.nekoium.allium/files');
 
 class PlatformServices with WindowListener, TrayListener {
-  PlatformServices(this.store);
+  PlatformServices(this.store, {this.startHidden = false});
   final CardStore store;
+  final bool startHidden;
+  bool get isWindows => Platform.isWindows;
+  bool get isAndroid => Platform.isAndroid;
+  bool get canShare => isAndroid;
   final errors = StreamController<Object>.broadcast();
   final events = StreamController<String>.broadcast();
-  StreamSubscription<List<SharedMediaFile>>? _sharing;
   DateTime _keepVisibleUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool pairingPrompt = false;
   bool modal = false;
@@ -50,6 +53,16 @@ class PlatformServices with WindowListener, TrayListener {
         _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
         if (Platform.isWindows) await show();
         events.add(call.arguments as String? ?? 'open');
+      } else if (call.method == 'toggleWindow') {
+        await toggle();
+      } else if (call.method == 'droppedFiles') {
+        await _importPaths((call.arguments as List).cast<String>());
+      } else if (call.method == 'importFiles') {
+        await _importAndroid((call.arguments as List).cast<Map>());
+      } else if (call.method == 'importText') {
+        await _runImport(() => store.addText(call.arguments as String));
+      } else if (call.method == 'importError') {
+        errors.add(call.arguments ?? 'Cannot import file');
       }
     });
     if (Platform.isWindows) {
@@ -66,21 +79,11 @@ class PlatformServices with WindowListener, TrayListener {
           skipTaskbar: true,
           titleBarStyle: TitleBarStyle.hidden,
         ),
-        () async {
-          await windowManager.setPreventClose(true);
-          await windowManager.show();
-          await windowManager.focus();
-        },
       );
+      await windowManager.setPreventClose(true);
+      if (!startHidden) await show();
       try {
-        await hotKeyManager.register(
-          HotKey(
-            key: PhysicalKeyboardKey.space,
-            modifiers: [HotKeyModifier.control, HotKeyModifier.shift],
-            scope: HotKeyScope.system,
-          ),
-          keyDownHandler: (_) => unawaited(toggle()),
-        );
+        await native.invokeMethod<void>('registerHotkey');
       } catch (e) {
         errors.add(e);
       }
@@ -104,15 +107,7 @@ class PlatformServices with WindowListener, TrayListener {
     } catch (e) {
       errors.add(e);
     }
-    if (Platform.isAndroid) {
-      _sharing = ReceiveSharingIntent.instance.getMediaStream().listen((media) {
-        unawaited(_consumeShare(media));
-      }, onError: errors.add);
-      await _consumeShare(
-        await ReceiveSharingIntent.instance.getInitialMedia(),
-      );
-      await ReceiveSharingIntent.instance.reset();
-    }
+    if (Platform.isAndroid) await native.invokeMethod<void>('initImports');
   }
 
   Future<String> deviceName() async {
@@ -182,46 +177,76 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
-  Future<void> _consumeShare(List<SharedMediaFile> media) async {
+  Future<void> _runImport(Future<void> Function() import) async {
     try {
-      for (final item in media) {
-        if (item.type == SharedMediaType.text ||
-            item.type == SharedMediaType.url) {
-          if (item.path.trim().isNotEmpty) await store.addText(item.path);
-        } else if (item.type == SharedMediaType.image) {
-          final file = File(item.path);
-          if (await file.length() > maxImageBytes) {
-            throw const FormatException('Image exceeds 20 MB');
-          }
-          await store.addImage(await file.readAsBytes());
-        }
-      }
+      await import();
     } catch (e) {
-      errors.add(e);
+      if (!errors.isClosed) errors.add(e);
     }
   }
 
+  Future<void> _importPaths(List<String> paths) async {
+    for (final path in paths) {
+      final file = File(path);
+      if (await FileSystemEntity.type(path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        await _runImport(() => _importFile(file, p.basename(path)));
+      }
+    }
+  }
+
+  Future<void> _importAndroid(List<Map> entries) async {
+    for (final entry in entries) {
+      final file = File(entry['path'] as String);
+      try {
+        await _runImport(
+          () => _importFile(
+            file,
+            entry['name'] as String,
+            image: entry['image'] == true,
+          ),
+        );
+      } finally {
+        if (await file.exists()) await file.delete();
+      }
+    }
+  }
+
+  Future<void> _importFile(File file, String name, {bool image = false}) async {
+    if (await file.length() > maxFileBytes) {
+      throw const FormatException('File exceeds 20 MiB');
+    }
+    if (image ||
+        RegExp(
+          r'\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?|ico)$',
+          caseSensitive: false,
+        ).hasMatch(name)) {
+      try {
+        await store.addImage(await file.readAsBytes());
+        return;
+      } on FormatException catch (error) {
+        if (error.message != 'Unsupported image') rethrow;
+      }
+    }
+    await store.addAttachment(file, name: name);
+  }
+
   Future<void> paste() async {
+    if (isWindows) {
+      final paths =
+          await native.invokeListMethod<String>('clipboardFiles') ?? [];
+      if (paths.isNotEmpty) {
+        await _importPaths(paths);
+        return;
+      }
+    }
+    if (isAndroid && await native.invokeMethod<bool>('pasteFiles') == true) {
+      return;
+    }
     final image = await Pasteboard.image;
     if (image != null && image.isNotEmpty) {
       await store.addImage(image);
       return;
-    }
-    if (Platform.isWindows) {
-      for (final path in await Pasteboard.files()) {
-        final file = File(path);
-        if (!await file.exists()) continue;
-        if (await file.length() > maxImageBytes) {
-          throw const FormatException('Image exceeds 20 MB');
-        }
-        try {
-          await store.addImage(await file.readAsBytes());
-          return;
-        } on FormatException catch (error) {
-          if (error.message != 'Unsupported image') rethrow;
-          // A copied non-image file is not an image import.
-        }
-      }
     }
     final text = await Clipboard.getData(Clipboard.kTextPlain);
     if (text?.text?.trim().isNotEmpty ?? false) {
@@ -232,49 +257,104 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> attach() async {
     modal = true;
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.image,
-        allowMultiple: true,
-      );
-      for (final file in result?.files ?? <PlatformFile>[]) {
-        if (file.size > maxImageBytes) {
-          throw const FormatException('Image exceeds 20 MB');
-        }
-        if (file.path != null) {
-          await store.addImage(await File(file.path!).readAsBytes());
-        }
+      if (isAndroid) {
+        await native.invokeMethod<void>('pickFiles');
+      } else {
+        final result = await FilePicker.pickFiles(allowMultiple: true);
+        await _importPaths(result?.paths.nonNulls.toList() ?? []);
       }
     } finally {
       modal = false;
-      if (Platform.isWindows) await show();
+      if (isWindows) await show();
     }
   }
 
-  Future<void> copyOrSave(CardRecord card) async {
+  File _cardFile(CardRecord card) => card.file != null
+      ? store.attachmentFile(card.file!)
+      : store.imageFile(card.image!);
+
+  String _cardFileName(CardRecord card) =>
+      card.name ?? 'Allium-${card.id}.${card.image!.split('.').last}';
+
+  Future<void> share(CardRecord card) => native.invokeMethod<void>(
+    'share',
+    card.kind == 'text'
+        ? {'text': card.text}
+        : {'path': _cardFile(card).absolute.path, 'name': _cardFileName(card)},
+  );
+
+  Future<void> copy(CardRecord card) async {
     if (card.kind == 'text') {
       await Clipboard.setData(ClipboardData(text: card.text!));
       return;
     }
-    final file = store.imageFile(card.image!);
-    if (Platform.isAndroid) {
-      await native.invokeMethod<void>('download', {
-        'path': file.path,
-        'name': 'Allium-${card.id}.${card.image!.split('.').last}',
-      });
-    } else {
-      final bytes = await file.readAsBytes();
-      // PNG is the interoperable native clipboard format (including Windows DIB).
-      final codec = await ui.instantiateImageCodec(bytes);
+    if (card.kind == 'file') {
+      final exported = await store.exportAttachment(card);
+      await native.invokeMethod<void>('copyFile', exported.absolute.path);
+      return;
+    }
+    final bytes = await _cardFile(card).readAsBytes();
+    // PNG is the interoperable native clipboard format (including Windows DIB).
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
       final frame = await codec.getNextFrame();
-      final png = await frame.image.toByteData(format: ui.ImageByteFormat.png);
       try {
+        final png = await frame.image.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
         await Pasteboard.writeImage(png!.buffer.asUint8List());
       } finally {
         frame.image.dispose();
-        codec.dispose();
       }
+    } finally {
+      codec.dispose();
     }
   }
+
+  Future<String> download(CardRecord card) async {
+    final file = _cardFile(card);
+    final name = _cardFileName(card);
+    if (isAndroid) {
+      return (await native.invokeMethod<String>('download', {
+        'path': file.absolute.path,
+        'name': name,
+      }))!;
+    }
+    final directory = await getDownloadsDirectory();
+    if (directory == null) throw StateError('Downloads folder unavailable');
+    await directory.create(recursive: true);
+    var target = File(p.join(directory.path, name));
+    var suffix = 1;
+    while (true) {
+      try {
+        await target.create(exclusive: true);
+        break;
+      } on PathExistsException {
+        target = File(
+          p.join(
+            directory.path,
+            '${p.basenameWithoutExtension(name)} ($suffix)${p.extension(name)}',
+          ),
+        );
+        suffix++;
+      }
+    }
+    try {
+      await file.copy(target.path);
+      return target.path;
+    } catch (_) {
+      await target.delete();
+      rethrow;
+    }
+  }
+
+  Future<({bool enabled, bool blocked})> startup() async {
+    final state = (await native.invokeMapMethod<String, bool>('getStartup'))!;
+    return (enabled: state['enabled']!, blocked: state['blocked']!);
+  }
+
+  Future<void> setStartup(bool enabled) =>
+      native.invokeMethod<void>('setStartup', enabled);
 
   Future<String?> selectFolder() async {
     modal = true;
@@ -338,12 +418,10 @@ class PlatformServices with WindowListener, TrayListener {
   }
 
   Future<void> dispose() async {
-    await _sharing?.cancel();
     native.setMethodCallHandler(null);
     if (_desktopReady) {
       windowManager.removeListener(this);
       trayManager.removeListener(this);
-      await hotKeyManager.unregisterAll();
       await trayManager.destroy();
     }
     await events.close();
@@ -374,4 +452,37 @@ class AndroidSyncFolder implements SyncFolder {
   @override
   Future<void> delete(String relativePath) =>
       native.invokeMethod<void>('delete', {'tree': tree, 'path': relativePath});
+
+  @override
+  Future<Stream<List<int>>?> readAttachment(String name) async {
+    final path = await native.invokeMethod<String>('readAttachment', {
+      'tree': tree,
+      'name': name,
+    });
+    if (path == null) return null;
+    return _openTemporary(File(path));
+  }
+
+  Stream<List<int>> _openTemporary(File file) async* {
+    try {
+      yield* file.openRead();
+    } finally {
+      if (await file.exists()) await file.delete();
+    }
+  }
+
+  @override
+  Future<void> writeAttachment(String name, File source) =>
+      native.invokeMethod<void>('writeAttachment', {
+        'tree': tree,
+        'name': name,
+        'source': source.absolute.path,
+      });
+
+  @override
+  Future<void> pruneAttachments(Set<String> retained) =>
+      native.invokeMethod<void>('pruneAttachments', {
+        'tree': tree,
+        'retained': retained.toList(),
+      });
 }

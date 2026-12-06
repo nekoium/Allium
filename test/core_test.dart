@@ -281,6 +281,98 @@ void main() {
     },
   );
 
+  test('file blobs are content addressed, validated and purged', () async {
+    final a = await store('a');
+    final file = File('${temp.path}/input')..writeAsBytesSync([5, 6, 7]);
+    final first = await a.addAttachment(file, name: '../sample.pdf');
+    final second = await a.addAttachment(file, name: 'another.pdf');
+    expect(first.name, '.._sample.pdf');
+    expect(first.file, second.file);
+    expect(CardRecord.fromJson(first.toJson()).canonical, first.canonical);
+    for (final name in ['../bad', 'CON.txt', 'bad\\name', 'any.']) {
+      expect(
+        () => CardRecord.fromJson({...first.toJson(), 'name': name}),
+        throwsFormatException,
+      );
+    }
+    await expectLater(
+      a.putAttachment('${'0' * 64}.bin', file.openRead()),
+      throwsFormatException,
+    );
+    await expectLater(
+      a.putAttachment(
+        first.file!,
+        Stream.fromIterable(List.filled(21, List.filled(1024 * 1024, 0))),
+      ),
+      throwsRangeError,
+    );
+    expect(await Directory('${a.directory.path}/files').list().length, 1);
+    final blob = a.attachmentFile(first.file!);
+    await blob.setLastModified(DateTime(2000));
+    final export = await a.exportAttachment(first);
+    now += ttlMs;
+    await a.expire();
+    expect(a.cards, isEmpty);
+    expect(await blob.exists(), isFalse);
+    expect(await export.exists(), isFalse);
+  });
+
+  test(
+    'LAN streams file cards both directions and keeps old clients compatible',
+    () async {
+      final a = await store('a'), b = await store('b');
+      final file = File('${temp.path}/report.csv')..writeAsBytesSync([3, 2, 1]);
+      final outbound = await a.addAttachment(file);
+      final empty = File('${temp.path}/empty.zip')..createSync();
+      final inbound = await b.addAttachment(empty);
+      await b.addText('still compatible');
+      final server = PeerSync(b);
+      await server.start(address: InternetAddress.loopbackIPv4, port: 0);
+      servers.add(server);
+      final sync = PeerSync(a);
+      servers.add(sync);
+      a.config.peers.add(Peer('127.0.0.1:${server.port}', b.config.key));
+      await sync.sync();
+      expect(sync.errors, isEmpty);
+      expect(a.cards.map((c) => c.id), contains(inbound.id));
+      expect(await a.attachmentFile(inbound.file!).length(), 0);
+      expect(b.cards.map((c) => c.id), contains(outbound.id));
+      expect(await b.attachmentFile(outbound.file!).readAsBytes(), [3, 2, 1]);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final req = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+      );
+      req.headers.set('Authorization', 'Bearer ${b.config.key}');
+      final res = await req.close();
+      expect(
+        decodeRecords(await readLimited(res, 4096)).single.text,
+        'still compatible',
+      );
+    },
+  );
+
+  test('folder waits for file bytes, then copies and expires them', () async {
+    final a = await store('a'), b = await store('b');
+    final source = File('${temp.path}/data.json')
+      ..writeAsStringSync('{"example":1}');
+    final card = await a.addAttachment(source);
+    final folder = DirectorySyncFolder(Directory('${temp.path}/shared'));
+    await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
+    await syncFolder(b, folder);
+    expect(b.cards, isEmpty);
+    await syncFolder(a, folder);
+    await syncFolder(b, folder);
+    expect(b.cards.single.name, 'data.json');
+    expect(await b.attachmentFile(card.file!).readAsString(), '{"example":1}');
+    final sharedBlob = File('${temp.path}/shared/files/${card.file}');
+    await sharedBlob.setLastModified(DateTime(2000));
+    now += ttlMs;
+    await syncFolder(b, folder);
+    expect(b.cards, isEmpty);
+    expect(await sharedBlob.exists(), isFalse);
+  });
+
   test('Syncthing folder imports originals, merges concurrent JSON, preserves device configs', () async {
     final a = await store('a'), b = await store('b');
     final folder = DirectorySyncFolder(Directory('${temp.path}/shared'));

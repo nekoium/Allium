@@ -2,6 +2,27 @@
 
 The v1 development checks below were completed on 2026-12-01. Build success does not imply that all device interactions have been manually accepted.
 
+## Windows Share decision (issue #1)
+
+Windows Share was evaluated from the API and Flutter plugin documentation, not by opening a share sheet on this host. Microsoft exposes [`IDataTransferManagerInterop::ShowShareUIForWindow`](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-idatatransfermanagerinterop-showshareuiforwindow) for a window handle. [`share_plus`](https://pub.dev/packages/share_plus) supports system sharing on modern Windows, uses a `mailto:` fallback on older versions, and has an [upstream report of the PDF share sheet not opening on some systems](https://github.com/fluttercommunity/plus_plugins/issues/3826). The installed share targets depend on the machine and the payload, whereas Copy works with Explorer and ordinary paste destinations and Download leaves a usable file regardless of installed share targets. The additional per-card command and share-window focus handling are not justified for Allium's compact hide-on-blur Windows window. Windows keeps Copy/Download; Android uses the native chooser.
+
+Myosotis's checked-in fallback shortcut is Ctrl+Alt+S; Allium uses the requested Ctrl+Alt+Q with the same Win32 registration/no-repeat mechanism. Allium uses the same per-user Run registry approach, adding `--startup` to keep the inbox hidden. A portable install moved to a different path may need its startup entry refreshed by switching it off and back on.
+
+## Issues #1–#6 verification
+
+Flutter 3.50.1 / Dart 3.14.0 on Windows, with Android Studio JBR 25 and the local Android SDK:
+
+| Command | Result |
+| --- | --- |
+| `flutter analyze` | Exit 0, no issues (7.8 s) |
+| `dart format --output=none --set-exit-if-changed lib test` | Exit 0, 20 files, no changes |
+| `flutter test --reporter expanded` | Exit 0, all 65 tests passed |
+| `flutter build windows` | Exit 0, `build/windows/x64/runner/Release/allium.exe` (76.3 s) |
+| `flutter build apk` | Exit 1, expected release-signing guard at `:app:preReleaseBuild` because `ALLIUM_SIGNING_*` was not supplied |
+| `flutter build apk --debug --no-pub` | Exit 0, `build/app/outputs/flutter-apk/app-debug.apk` (47.4 s); existing `file_picker` and `pasteboard` legacy Kotlin Gradle Plugin warning |
+
+Formatting `.` also traversed generated Android Gradle paths and hit a Windows directory-listing error; `lib test` covers all source Dart files. New tests exercise file validation, hashing, size bounds, expiry, LAN transfer with a legacy-client check, folder sync, Explorer clipboard bridge dispatch, Android Share payloads and download notice, note layout, startup preference, and native hotkey event routing. Windows registry/logon behavior, real key presses, Explorer clipboard round-trip and drop, Android share/picker/clipboard/drop and MediaStore behavior remain manual acceptance checks. No global Scoop files or Android devices were changed. Android SAF file sync requires a document provider that can rename a temporary sibling file.
+
 ## Version 0.1.1 verification (2026-12-02)
 
 - `dart analyze` passed with no issues; formatting passed across all 19 Dart files; `flutter test --no-pub` passed all 42 tests.

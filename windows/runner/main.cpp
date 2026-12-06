@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <sddl.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,9 @@ void CALLBACK ActivatePrimary(PVOID context, BOOLEAN) {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  auto arguments = GetCommandLineArguments();
+  const bool start_hidden = std::find(arguments.begin(), arguments.end(),
+                                      "--startup") != arguments.end();
   const auto name = InstanceName();
   if (name.empty()) return EXIT_FAILURE;
   // Create the event first so activation also survives primary startup races.
@@ -46,6 +50,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const auto mutex_error = GetLastError();
   if (!mutex.value) return EXIT_FAILURE;
   if (mutex_error == ERROR_ALREADY_EXISTS) {
+    if (start_hidden) return EXIT_SUCCESS;
     HWND primary = FindWindowW(L"ALLIUM_RUNNER_WIN32_WINDOW", nullptr);
     if (primary) {
       DWORD process = 0;
@@ -67,12 +72,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
+  project.set_dart_entrypoint_arguments(std::move(arguments));
 
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
-
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_hidden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"allium", origin, size)) {

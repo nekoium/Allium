@@ -16,7 +16,7 @@ constexpr UINT kAlliumActivateMessage = WM_APP + 43;
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  FlutterWindow(const flutter::DartProject& project, bool start_hidden);
   virtual ~FlutterWindow();
 
  protected:
@@ -32,6 +32,8 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  bool start_hidden_;
+  bool hotkey_registered_ = false;
   bool native_ready_ = false;
   bool activation_pending_ = false;
   bool pairing_balloon_ = false;

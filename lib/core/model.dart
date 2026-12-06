@@ -5,10 +5,35 @@ import 'dart:math';
 const ttlMs = 24 * 60 * 60 * 1000;
 const maxTextLength = 1024 * 1024;
 const maxImageBytes = 20 * 1024 * 1024;
+const maxFileBytes = maxImageBytes;
 final idPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
 );
 final imagePattern = RegExp(r'^[0-9a-f]{64}\.(png|jpg|gif|webp)$');
+final filePattern = RegExp(r'^[0-9a-f]{64}\.bin$');
+final _unsafeName = RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]');
+final _reservedName = RegExp(
+  r'^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])\s*(\.|$)',
+  caseSensitive: false,
+);
+
+bool validFileName(String name) =>
+    name.isNotEmpty &&
+    utf8.encode(name).length <= 240 &&
+    !_unsafeName.hasMatch(name) &&
+    !name.endsWith('.') &&
+    !name.endsWith(' ') &&
+    !_reservedName.hasMatch(name);
+
+String safeFileName(String name) {
+  name = name
+      .replaceAll(_unsafeName, '_')
+      .trim()
+      .replaceFirst(RegExp(r'[. ]+$'), '');
+  if (_reservedName.hasMatch(name)) name = '_$name';
+  if (validFileName(name)) return name;
+  return 'Allium-file';
+}
 
 class CardRecord {
   const CardRecord({
@@ -19,10 +44,12 @@ class CardRecord {
     required this.writer,
     this.text,
     this.image,
+    this.file,
+    this.name,
     this.deleted = false,
   });
   final String id, kind, writer;
-  final String? text, image;
+  final String? text, image, file, name;
   final double timestamp;
   final int revision;
   final bool deleted;
@@ -37,6 +64,8 @@ class CardRecord {
     'writer': writer,
     if (!deleted && text != null) 'text': text,
     if (!deleted && image != null) 'image': image,
+    if (!deleted && file != null) 'file': file,
+    if (!deleted && name != null) 'name': name,
     'deleted': deleted,
   };
   String get canonical => jsonEncode(toJson());
@@ -56,15 +85,24 @@ class CardRecord {
         value['revision'] < 1 ||
         value['revision'] > 9007199254740990 ||
         value['deleted'] is! bool ||
-        !['text', 'image'].contains(value['kind'])) {
+        !['text', 'image', 'file'].contains(value['kind'])) {
       throw const FormatException('Invalid card record');
     }
+    final kind = value['kind'];
     final text = value['text'], image = value['image'];
-    if (value['deleted'] != true &&
-        ((value['kind'] == 'text' &&
-                (text is! String || text.length > maxTextLength)) ||
-            (value['kind'] == 'image' &&
-                (image is! String || !imagePattern.hasMatch(image))))) {
+    final file = value['file'], name = value['name'];
+    final deleted = value['deleted'] as bool;
+    if (!deleted &&
+        !(switch (kind) {
+          'text' => text is String && text.length <= maxTextLength,
+          'image' => image is String && imagePattern.hasMatch(image),
+          'file' =>
+            file is String &&
+                filePattern.hasMatch(file) &&
+                name is String &&
+                validFileName(name),
+          _ => false,
+        })) {
       throw const FormatException('Invalid card content');
     }
     return CardRecord(
@@ -73,9 +111,11 @@ class CardRecord {
       timestamp: (value['timestamp'] as num).toDouble(),
       revision: value['revision'],
       writer: value['writer'],
-      text: value['deleted'] ? null : text as String?,
-      image: value['deleted'] ? null : image as String?,
-      deleted: value['deleted'],
+      text: !deleted && kind == 'text' ? text as String : null,
+      image: !deleted && kind == 'image' ? image as String : null,
+      file: !deleted && kind == 'file' ? file as String : null,
+      name: !deleted && kind == 'file' ? name as String : null,
+      deleted: deleted,
     );
   }
 
@@ -92,6 +132,8 @@ class CardRecord {
     writer: writer,
     text: (deleted ?? this.deleted) ? null : (text ?? this.text),
     image: (deleted ?? this.deleted) ? null : image,
+    file: (deleted ?? this.deleted) ? null : file,
+    name: (deleted ?? this.deleted) ? null : name,
     deleted: deleted ?? this.deleted,
   );
 }

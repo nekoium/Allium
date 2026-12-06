@@ -7,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../controller.dart';
+import '../core/model.dart';
 import 'card.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -49,15 +50,19 @@ class _InboxPageState extends State<InboxPage> {
     if (mounted) setState(() {});
   }
 
-  void _error(Object error) {
+  void _notice(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(error.toString()),
-        duration: const Duration(seconds: 4),
-      ),
+      SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
     );
   }
+
+  void _error(Object error) => _notice(error.toString());
+
+  Future<void> _download(CardRecord card) => app.run(() async {
+    final path = await app.platform.download(card);
+    _notice('Saved to $path');
+  });
 
   bool _key(KeyEvent event) {
     if (!Platform.isWindows || event is! KeyDownEvent) return false;
@@ -243,8 +248,7 @@ class _InboxPageState extends State<InboxPage> {
         ? all
         : all
               .where(
-                (c) =>
-                    c.kind == 'text' && c.text!.toLowerCase().contains(keyword),
+                (c) => (c.text ?? c.name ?? '').toLowerCase().contains(keyword),
               )
               .toList();
     return ReorderableListView.builder(
@@ -270,7 +274,17 @@ class _InboxPageState extends State<InboxPage> {
             store: app.store,
             index: index,
             onError: _error,
-            onCopy: () => app.run(() => app.platform.copyOrSave(card)),
+            onCopy: card.kind == 'text' || app.platform.isWindows
+                ? () => app.run(() => app.platform.copy(card))
+                : null,
+            onDownload:
+                card.kind == 'file' ||
+                    (app.platform.isAndroid && card.kind == 'image')
+                ? () => _download(card)
+                : null,
+            onShare: app.platform.canShare
+                ? () => app.run(() => app.platform.share(card))
+                : null,
             onDelete: () => app.run(() => app.store.delete(card.id)),
             onEdit: (text) => app.run(() => app.store.edit(card.id, text)),
           ),

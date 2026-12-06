@@ -13,13 +13,13 @@ import 'platform.dart';
 import 'ui/app.dart';
 import 'ui/theme.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   // Render the first frame immediately; storage opens while it is visible.
-  runApp(const _Boot());
+  runApp(_Boot(startHidden: arguments.contains('--startup')));
 }
 
-Future<AppController> _open() async {
+Future<AppController> _open({required bool startHidden}) async {
   final support = await getApplicationSupportDirectory();
   final identity = File(p.join(support.path, 'device-id'));
   await support.create(recursive: true);
@@ -35,11 +35,15 @@ Future<AppController> _open() async {
   }
   final store = CardStore(Directory(p.join(support.path, 'Allium')), deviceId);
   await store.open();
-  return AppController(store, PlatformServices(store));
+  return AppController(
+    store,
+    PlatformServices(store, startHidden: startHidden),
+  );
 }
 
 class _Boot extends StatefulWidget {
-  const _Boot();
+  const _Boot({required this.startHidden});
+  final bool startHidden;
   @override
   State<_Boot> createState() => _BootState();
 }
@@ -58,7 +62,7 @@ class _BootState extends State<_Boot> {
 
   Future<void> _load() async {
     try {
-      final value = await _open();
+      final value = await _open(startHidden: widget.startHidden);
       if (!mounted) {
         await value.close();
         return;

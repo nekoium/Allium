@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:allium/core/model.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/platform.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
@@ -70,28 +69,63 @@ void main() {
     expect(await store.imageFile(card.image!).readAsBytes(), bytes);
   });
 
-  test('Windows copied image file falls back from image to files', () async {
+  test('Windows clipboard imports a copied BMP as an image', () async {
     if (!Platform.isWindows) return;
     final file = File('${directory.path}/copied.bmp');
     await file.writeAsBytes(bmp());
-    const channel = MethodChannel('pasteboard');
     final calls = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
+        .setMockMethodCallHandler(native, (call) async {
           calls.add(call.method);
-          if (call.method == 'files') return [file.path];
+          if (call.method == 'clipboardFiles') return [file.path];
           return null;
         });
     addTearDown(
       () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
+          .setMockMethodCallHandler(native, null),
     );
     final platform = PlatformServices(store);
     await platform.paste();
-    expect(calls, ['image', 'files']);
+    expect(calls, ['clipboardFiles']);
     expect(store.cards.single.image, endsWith('.png'));
     await platform.dispose();
   });
+
+  test(
+    'Windows clipboard imports all files and copies a named Explorer payload',
+    () async {
+      if (!Platform.isWindows) return;
+      final source = File('${directory.path}/report 例.pdf');
+      await source.writeAsBytes([1, 2, 3]);
+      final second = File('${directory.path}/blank.zip');
+      await second.create();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        if (call.method == 'clipboardFiles') return [source.path, second.path];
+        expect(call.method, 'copyFile');
+        copied = call.arguments as String;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      final platform = PlatformServices(store);
+      addTearDown(platform.dispose);
+      await platform.paste();
+      expect(
+        store.cards.map((card) => card.name),
+        unorderedEquals(['report 例.pdf', 'blank.zip']),
+      );
+      final card = store.cards.singleWhere(
+        (card) => card.name == 'report 例.pdf',
+      );
+      await platform.copy(card);
+      expect(copied, endsWith('report 例.pdf'));
+      expect(await File(copied!).readAsBytes(), [1, 2, 3]);
+      await store.delete(card.id);
+      expect(await File(copied!).exists(), isFalse);
+    },
+  );
 
   test(
     'background sync defaults, automatic enable, and manual override persist',

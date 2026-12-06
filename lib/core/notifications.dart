@@ -22,7 +22,11 @@ class CardNotification {
   final int count;
   String get body => notificationText(
     '${count > 1 ? '$count cards received · ' : ''}'
-    '${card.kind == 'image' ? 'Image received' : card.text ?? ''}',
+    '${switch (card.kind) {
+      'image' => 'Image received',
+      'file' => card.name ?? 'File received',
+      _ => card.text ?? '',
+    }}',
   );
 }
 

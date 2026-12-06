@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="images" path="Allium/images/" />
+    <files-path name="files" path="Allium/files/" />
+    <cache-path name="text" path="allium-share/" />
+</paths>

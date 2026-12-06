@@ -35,6 +35,39 @@ class CardStore {
     return File(p.join(directory.path, 'images', name));
   }
 
+  File attachmentFile(String name) {
+    if (!filePattern.hasMatch(name)) {
+      throw const FormatException('Invalid attachment hash');
+    }
+    return File(p.join(directory.path, 'files', name));
+  }
+
+  Directory _exportDirectory(String id) =>
+      Directory(p.join(directory.path, 'exports', id));
+
+  Future<File> exportAttachment(CardRecord card) => _serial(() async {
+    final record = _records[card.id];
+    if (record == null ||
+        record.deleted ||
+        record.expired(clock()) ||
+        record.file == null) {
+      throw const FormatException('File is no longer in the inbox');
+    }
+    final dir = _exportDirectory(record.id);
+    await dir.create(recursive: true);
+    final copy = File(p.join(dir.path, record.name!));
+    if (!await copy.exists()) {
+      final temp = File(p.join(dir.path, '${const Uuid().v4()}.tmp'));
+      try {
+        await attachmentFile(record.file!).copy(temp.path);
+        await temp.rename(copy.path);
+      } finally {
+        if (await temp.exists()) await temp.delete();
+      }
+    }
+    return copy;
+  });
+
   Future<T> _serial<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());
     _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -44,6 +77,9 @@ class CardStore {
   Future<void> open() async {
     await Directory(p.join(directory.path, 'cards')).create(recursive: true);
     await Directory(p.join(directory.path, 'images')).create(recursive: true);
+    for (final name in ['files', 'exports']) {
+      await Directory(p.join(directory.path, name)).create(recursive: true);
+    }
     final file = File(p.join(directory.path, 'config.json'));
     var persisted = false;
     if (await file.exists()) {
@@ -158,6 +194,73 @@ class CardStore {
     return card;
   });
 
+  Future<CardRecord> addAttachment(File source, {String? name}) =>
+      _serial(() async {
+        final file = await _putAttachment(source.openRead());
+        final card = CardRecord(
+          id: const Uuid().v4(),
+          kind: 'file',
+          timestamp: clock(),
+          revision: 1,
+          writer: deviceId,
+          file: file,
+          name: safeFileName(name ?? p.basename(source.path)),
+        );
+        await _write(card);
+        changes.add(null);
+        return card;
+      });
+
+  Future<void> putAttachment(String name, Stream<List<int>> bytes) async {
+    // Network input must not hold the lock used by local card edits and expiry.
+    await _putAttachment(bytes, expected: name);
+  }
+
+  Future<String> _putAttachment(
+    Stream<List<int>> bytes, {
+    String? expected,
+  }) async {
+    final temp = File(
+      p.join(directory.path, 'files', '${const Uuid().v4()}.tmp'),
+    );
+    try {
+      final output = await temp.open(mode: FileMode.write);
+      final elapsed = Stopwatch()..start();
+      var length = 0;
+      final digest = await sha256
+          .bind(
+            bytes.timeout(const Duration(seconds: 10)).asyncMap((chunk) async {
+              if (elapsed.elapsed.inSeconds >= 120) {
+                throw TimeoutException('File transfer timed out');
+              }
+              length += chunk.length;
+              if (length > maxFileBytes) {
+                throw RangeError('File exceeds 20 MiB');
+              }
+              await output.writeFrom(chunk);
+              return chunk;
+            }),
+          )
+          .single
+          .whenComplete(output.close);
+      final name = '$digest.bin';
+      if (expected != null && name != expected) {
+        throw const FormatException('File hash mismatch');
+      }
+      final file = attachmentFile(name);
+      if (!await file.exists()) {
+        try {
+          await temp.rename(file.path);
+        } on FileSystemException {
+          if (!await file.exists()) rethrow; // A concurrent transfer won.
+        }
+      }
+      return name;
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
+  }
+
   Future<String> _putImage(List<int> bytes, [String? expected]) async {
     if (bytes.length > maxImageBytes) {
       throw const FormatException('Image exceeds 20 MB');
@@ -190,6 +293,7 @@ class CardStore {
     if (card == null || card.deleted || card.expired(clock())) return;
     await _write(card.change(deleted: true, writer: deviceId));
     await _cleanImages();
+    await _cleanAttachments();
     changes.add(null);
   });
 
@@ -234,6 +338,35 @@ class CardStore {
       }
     }
     await _cleanImages();
+    await _cleanAttachments();
+  }
+
+  Future<void> _cleanAttachments() async {
+    final live = cards;
+    final used = live.map((c) => c.file).toSet();
+    final exports = live.where((c) => c.file != null).map((c) => c.id).toSet();
+    await for (final entry in Directory(
+      p.join(directory.path, 'files'),
+    ).list(followLinks: false)) {
+      final name = p.basename(entry.path);
+      if (entry is File &&
+          (filePattern.hasMatch(name) || name.endsWith('.tmp')) &&
+          !used.contains(name) &&
+          DateTime.now().difference(await entry.lastModified()).inMinutes >=
+              5) {
+        await entry.delete();
+      }
+    }
+    await for (final entry in Directory(
+      p.join(directory.path, 'exports'),
+    ).list(followLinks: false)) {
+      final id = p.basename(entry.path);
+      if (entry is Directory &&
+          idPattern.hasMatch(id) &&
+          !exports.contains(id)) {
+        await entry.delete(recursive: true);
+      }
+    }
   }
 
   Future<void> _deleteCard(String id) async {

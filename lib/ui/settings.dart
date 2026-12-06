@@ -18,9 +18,33 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool showQr = false;
+  bool showQr = false, changingStartup = false;
   String? scanned;
+  ({bool enabled, bool blocked})? startup;
   AppController get app => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (app.platform.isWindows) unawaited(app.run(_readStartup));
+  }
+
+  Future<void> _readStartup() async {
+    final value = await app.platform.startup();
+    if (mounted) setState(() => startup = value);
+  }
+
+  Future<void> _setStartup(bool enabled) async {
+    setState(() => changingStartup = true);
+    try {
+      await app.run(() async {
+        await app.platform.setStartup(enabled);
+        await _readStartup();
+      });
+    } finally {
+      if (mounted) setState(() => changingStartup = false);
+    }
+  }
 
   Future<void> _scan() async {
     final value = await Navigator.of(context)
@@ -151,6 +175,28 @@ class _SettingsPageState extends State<SettingsPage> {
                   setState(() => config.chooseBackgroundSync(value));
                   unawaited(app.run(app.store.saveConfig));
                 },
+              ),
+            ],
+          ),
+        if (app.platform.isWindows)
+          Row(
+            children: [
+              const Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Text('Launch at startup'),
+                ),
+              ),
+              Tooltip(
+                message: startup?.blocked == true
+                    ? 'Disabled in Windows Startup apps'
+                    : 'Launch at startup',
+                child: Switch(
+                  value: startup?.enabled ?? false,
+                  onChanged: startup == null || changingStartup
+                      ? null
+                      : _setStartup,
+                ),
               ),
             ],
           ),
