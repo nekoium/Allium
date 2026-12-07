@@ -114,10 +114,24 @@ class _InboxCardState extends State<InboxCard> {
   Widget _text() => LayoutBuilder(
     builder: (context, constraints) {
       final text = widget.card.text!;
+      final defaultStyle = DefaultTextStyle.of(context);
+      final style = defaultStyle.style
+          .merge(cardTextStyle)
+          .merge(
+            MediaQuery.boldTextOf(context)
+                ? const TextStyle(fontWeight: FontWeight.bold)
+                : null,
+          );
+      final spans = _linkify(text.isEmpty ? ' ' : text);
       final painter = TextPainter(
-        text: TextSpan(text: text.isEmpty ? ' ' : text, style: cardTextStyle),
+        text: TextSpan(style: style, children: spans),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+        textWidthBasis: defaultStyle.textWidthBasis,
+        textHeightBehavior:
+            defaultStyle.textHeightBehavior ??
+            DefaultTextHeightBehavior.maybeOf(context),
         maxLines: previewLines,
         ellipsis: '…',
       )..layout(maxWidth: constraints.maxWidth);
@@ -167,7 +181,7 @@ class _InboxCardState extends State<InboxCard> {
                       focus.requestFocus();
                     },
                     child: Text.rich(
-                      TextSpan(children: _linkify(text)),
+                      TextSpan(children: spans),
                       style: cardTextStyle,
                       maxLines: collapsed ? previewLines : null,
                       overflow: collapsed ? TextOverflow.ellipsis : null,

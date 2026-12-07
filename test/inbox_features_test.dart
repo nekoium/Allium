@@ -4,6 +4,7 @@ import 'package:allium/controller.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/platform.dart';
 import 'package:allium/ui/app.dart';
+import 'package:allium/ui/card.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,6 +64,41 @@ void main() {
     expect(tester.widget<Text>(body).maxLines, 6);
     if (Platform.isWindows) expect(find.byTooltip('Share'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('collapse uses the inherited typography on screen', (
+    tester,
+  ) async {
+    final text = List.filled(6, 'Ten letters').join('\n');
+    final card = (await tester.runAsync(() => store.addText(text)))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 260,
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(letterSpacing: 20),
+                child: InboxCard(
+                  card: card,
+                  store: store,
+                  index: 0,
+                  onDelete: () {},
+                  onEdit: (_) async {},
+                  onError: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Show more'), findsOneWidget);
+    final preview = tester.getSize(find.text(text));
+    await tester.tap(find.text('Show more'));
+    await tester.pump();
+    expect(find.text('Show less'), findsOneWidget);
+    expect(tester.getSize(find.text(text)).height, greaterThan(preview.height));
   });
 
   testWidgets(
