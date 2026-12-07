@@ -79,6 +79,36 @@ void main() {
     },
   );
 
+  testWidgets('system back closes Settings before leaving the inbox', (
+    tester,
+  ) async {
+    app = AppController(store, PlatformServices(store));
+    final platformCalls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      platformCalls.add(call.method);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await tester.pumpWidget(AlliumApp(controller: app));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsNothing);
+    expect(find.byTooltip('Attach'), findsOneWidget);
+    expect(platformCalls, isNot(contains('SystemNavigator.pop')));
+
+    await tester.binding.handlePopRoute();
+    expect(platformCalls, contains('SystemNavigator.pop'));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Windows keyboard traversal enters the composer editor directly',
     (tester) async {

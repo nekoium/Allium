@@ -104,16 +104,18 @@ class _InboxPageState extends State<InboxPage> {
     super.dispose();
   }
 
+  void _closeSettings() {
+    app.setSettingsVisible(false);
+    setState(() => settings = false);
+  }
+
   Widget _header() {
     final row = Row(
       children: [
         if (settings) ...[
           IconButton(
             tooltip: 'Back',
-            onPressed: () {
-              app.setSettingsVisible(false);
-              setState(() => settings = false);
-            },
+            onPressed: _closeSettings,
             icon: const Icon(Icons.arrow_back),
           ),
           const SizedBox(width: 4),
@@ -364,15 +366,23 @@ class _InboxPageState extends State<InboxPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Column(
-        children: [
-          _header(),
-          if (app.pairing.pending != null) _pairingPrompt(),
-          if (!settings) _search(),
-          Expanded(child: settings ? SettingsPage(controller: app) : _stream()),
-        ],
+  Widget build(BuildContext context) => PopScope(
+    canPop: !settings,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && settings) _closeSettings();
+    },
+    child: Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            _header(),
+            if (app.pairing.pending != null) _pairingPrompt(),
+            if (!settings) _search(),
+            Expanded(
+              child: settings ? SettingsPage(controller: app) : _stream(),
+            ),
+          ],
+        ),
       ),
     ),
   );
