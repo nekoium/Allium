@@ -18,11 +18,11 @@ Text, links and images become cards in a compact Plum & Lilac inbox. The same ca
 
 **Windows x64 · Android 10+ · MIT licensed**
 
-Download [Allium 0.1.2](https://github.com/nekoium/Allium/releases/tag/v0.1.2), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
+Download [Allium 0.2.0](https://github.com/nekoium/Allium/releases/tag/v0.2.0), extract the ZIP, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
 
-In the current source, Allium stays in the notification area. Press **Ctrl+Alt+Q** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again silently restores the existing window. Enable **Launch at startup** in Settings to start in the tray when you sign in. The published 0.1.2 build still uses **Ctrl+Shift+Space**.
+Allium stays in the notification area. Press **Ctrl+Alt+Q** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again silently restores the existing window. Enable **Launch at startup** in Settings to start in the tray when you sign in.
 
-For Android 10 / API 29 or later, download `Allium-0.1.2-android.apk` from the same release and allow APK installation from your download app. The APK supports ARMv7, ARM64 and x86_64 and is signed with Allium's dedicated release key. Android background sync is opt-in. If you previously installed a debug-signed development APK, uninstall it first; uninstalling removes its local cards and settings.
+For Android 10 / API 29 or later, download `Allium-0.2.0-android.apk` from the same release and allow APK installation from your download app. The APK supports ARMv7, ARM64 and x86_64 and is signed with Allium's dedicated release key. Android background sync is opt-in. If you previously installed a debug-signed development APK, uninstall it first; uninstalling removes its local cards and settings.
 
 Each platform download has a `.sha256` checksum file. Windows remains a portable, unsigned executable.
 
