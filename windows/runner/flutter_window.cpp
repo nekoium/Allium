@@ -9,13 +9,41 @@
 
 namespace {
 constexpr UINT kTrayMessage = WM_USER + 1;
-// tray_manager 0.5.2 owns icon 1 on the runner HWND; only modify its balloon.
+// tray_manager 0.5.2 owns icon 1 on the runner HWND.
 constexpr UINT kTrayId = 1;
+constexpr UINT kTrayOpen = 1;
+constexpr UINT kTrayExit = 2;
 constexpr int kToggleHotkey = 0xA11;
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kApprovedKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 constexpr wchar_t kStartupName[] = L"Allium";
+
+UINT ShowTrayMenu(HWND window) {
+  POINT point{};
+  if (!GetCursorPos(&point)) return 0;
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return 0;
+  AppendMenuW(menu, MF_STRING, kTrayOpen, L"Allium");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kTrayExit, L"Exit");
+
+  // Windows dismisses notification-area menus when their foreground owner loses focus.
+  SetForegroundWindow(window);
+  const UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+      point.x, point.y, 0, window, nullptr);
+  // Let Windows finish switching tasks before another notification-area menu opens.
+  PostMessageW(window, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  if (!action && GetForegroundWindow() == window) {
+    NOTIFYICONDATAW icon{};
+    icon.cbSize = sizeof(icon);
+    icon.hWnd = window;
+    icon.uID = kTrayId;
+    Shell_NotifyIconW(NIM_SETFOCUS, &icon);
+  }
+  return action;
+}
 
 std::wstring Wide(const std::string& value) {
   const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
@@ -274,6 +302,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     DragFinish(drop);
     if (native_channel_ && !paths.empty()) {
       native_channel_->InvokeMethod("droppedFiles", std::make_unique<flutter::EncodableValue>(paths));
+    }
+    return 0;
+  }
+  // Legacy tray callbacks deliver WM_RBUTTONUP for keyboard context activation, too.
+  if (message == kTrayMessage && wparam == kTrayId &&
+      (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU)) {
+    switch (ShowTrayMenu(hwnd)) {
+      case kTrayOpen:
+        if (native_channel_) native_channel_->InvokeMethod("showWindow", nullptr);
+        break;
+      case kTrayExit:
+        PostQuitMessage(0);
+        break;
     }
     return 0;
   }
