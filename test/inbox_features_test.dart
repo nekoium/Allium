@@ -205,20 +205,22 @@ void main() {
       await platform.initialize();
       expect(nativeCalls, contains('registerHotkey'));
       expect(windowCalls, isNot(contains('show')));
-      Future<void> hotkey() async {
+      Future<void> dispatch(String method) async {
         const codec = StandardMethodCodec();
         await messenger.handlePlatformMessage(
           native.name,
-          codec.encodeMethodCall(const MethodCall('toggleWindow')),
+          codec.encodeMethodCall(MethodCall(method)),
           null,
         );
       }
 
-      await hotkey();
+      await dispatch('showWindow');
       expect(visible, isTrue);
       expect(windowCalls, contains('focus'));
-      await hotkey();
+      await dispatch('toggleWindow');
       expect(visible, isFalse);
+      await dispatch('toggleWindow');
+      expect(visible, isTrue);
     },
   );
 
