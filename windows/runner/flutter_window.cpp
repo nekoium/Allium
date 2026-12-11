@@ -14,17 +14,31 @@ constexpr UINT kTrayId = 1;
 constexpr UINT kTrayOpen = 1;
 constexpr UINT kTrayExit = 2;
 constexpr int kToggleHotkey = 0xA11;
+constexpr UINT kToggleModifiers = MOD_CONTROL | MOD_ALT;
+constexpr wchar_t kToggleKey = L'Q';
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kApprovedKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 constexpr wchar_t kStartupName[] = L"Allium";
 
-UINT ShowTrayMenu(HWND window) {
+std::wstring ToggleShortcut() {
+  std::wstring shortcut;
+  if constexpr (kToggleModifiers & MOD_CONTROL) shortcut += L"Ctrl+";
+  if constexpr (kToggleModifiers & MOD_ALT) shortcut += L"Alt+";
+  if constexpr (kToggleModifiers & MOD_SHIFT) shortcut += L"Shift+";
+  if constexpr (kToggleModifiers & MOD_WIN) shortcut += L"Win+";
+  shortcut += kToggleKey;
+  return shortcut;
+}
+
+UINT ShowTrayMenu(HWND window, bool hotkey_registered) {
   POINT point{};
   if (!GetCursorPos(&point)) return 0;
   HMENU menu = CreatePopupMenu();
   if (!menu) return 0;
-  AppendMenuW(menu, MF_STRING, kTrayOpen, L"Allium");
+  std::wstring open = L"Allium";
+  if (hotkey_registered) open += L"\t" + ToggleShortcut();
+  AppendMenuW(menu, MF_STRING, kTrayOpen, open.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kTrayExit, L"Exit");
 
@@ -181,10 +195,10 @@ bool FlutterWindow::OnCreate() {
     if (call.method_name() == "registerHotkey") {
       if (!hotkey_registered_) {
         hotkey_registered_ = RegisterHotKey(GetHandle(), kToggleHotkey,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'Q');
+            kToggleModifiers | MOD_NOREPEAT, kToggleKey);
       }
       if (hotkey_registered_) result->Success();
-      else result->Error("hotkey", "Ctrl+Alt+Q is unavailable");
+      else result->Error("hotkey", Utf8FromUtf16(ToggleShortcut().c_str()) + " is unavailable");
     } else if (call.method_name() == "clipboardFiles") {
       flutter::EncodableList paths;
       if (IsClipboardFormatAvailable(CF_HDROP)) {
@@ -308,7 +322,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Legacy tray callbacks deliver WM_RBUTTONUP for keyboard context activation, too.
   if (message == kTrayMessage && wparam == kTrayId &&
       (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU)) {
-    switch (ShowTrayMenu(hwnd)) {
+    switch (ShowTrayMenu(hwnd, hotkey_registered_)) {
       case kTrayOpen:
         if (native_channel_) native_channel_->InvokeMethod("showWindow", nullptr);
         break;
