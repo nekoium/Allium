@@ -61,9 +61,11 @@ Android builds use Android SDK 37, target API 36, minimum API 29, and Java 25 wi
 
 Paste with **Paste**, select files with **Attach**, or drop files into the inbox (on Android, from apps that support cross-app drag). On Windows, **Ctrl+V** pastes into the inbox while the search field is not focused. On Android, send text, images or files to Allium through the system share menu. Images and shared-folder files are limited to 20 MiB each. Supported images remain image cards; files that cannot be previewed as images can be transferred as files.
 
-Starting in 0.2.1, LAN / Tailscale peers can exchange general files up to **128 MiB**. Above 20 MiB, review the name and measured size before sending. Cancel sends nothing. Both devices need 0.2.1 or later for these larger files; older peers still sync smaller items.
+LAN / Tailscale has no fixed Allium size limit for ordinary files between updated peers. Above 20 MiB, review the name and measured size before sending. Cancel sends nothing. Allium 0.2.1 can receive up to 128 MiB; earlier file-capable peers can receive up to 20 MiB. Larger files are skipped for those peers without blocking other cards.
 
-The receiving card shows progress while other cards continue syncing. Copy, Download and Share become available after verification. After a disconnect the transfer starts over automatically. **Cancel** on the receiver stops the download locally until **Retry**. Neither action moves the card or resets its 24-hour lifetime.
+Allium keeps a private copy, so allow room for the file on each device and for another copy when downloading. Android stages the file before asking for confirmation. The receiving card shows progress while other cards continue syncing. Copy, Download and Share become available after verification.
+
+Updated peers resume from verified blocks after a disconnect or app restart. Older peers restart at zero. After repeated interruptions, use **Retry**. If storage is full, free space first. **Cancel** on the receiver discards the partial file and stops automatic attempts until **Retry**. Neither action moves the card or resets its 24-hour lifetime.
 
 Windows image paste accepts copied image files and converts formats such as BMP to PNG when needed. Other formats depend on the platform's image decoder.
 

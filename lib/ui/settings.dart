@@ -405,7 +405,7 @@ class PeerStatusIndicator extends StatelessWidget {
     final (label, color) = switch (status.state) {
       PeerConnectionState.waiting => ('Waiting', secondary),
       PeerConnectionState.syncing => ('Syncing', lilac),
-      PeerConnectionState.synced => ('Synced', plum),
+      PeerConnectionState.synced => (status.reason ?? 'Synced', plum),
       PeerConnectionState.offline => ('Offline', secondary),
     };
     final endpoint = status.address == null

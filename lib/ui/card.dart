@@ -271,6 +271,7 @@ class _InboxCardState extends State<InboxCard> {
   Widget build(BuildContext context) {
     final pending = widget.store.pending(widget.card);
     final cancelled = pending && widget.store.cancelled(widget.card.file!);
+    final failure = pending ? widget.store.failures[widget.card.file!] : null;
     final fraction = pending ? (widget.progress ?? 0) / widget.card.size! : 0.0;
     final time = DateTime.fromMillisecondsSinceEpoch(
       widget.card.timestamp.round(),
@@ -324,10 +325,10 @@ class _InboxCardState extends State<InboxCard> {
               cancelled
                   ? 'Cancelled'
                   : widget.progress == null
-                  ? 'Waiting for transfer'
+                  ? failure ?? 'Waiting for transfer'
                   : fraction == 1
                   ? 'Verifying…'
-                  : '${(fraction * 100).floor()}% of ${(widget.card.size! / 1048576).toStringAsFixed(1)} MiB',
+                  : '${widget.progress} / ${widget.card.size} bytes',
             ),
           ],
           Row(
@@ -351,7 +352,9 @@ class _InboxCardState extends State<InboxCard> {
               if (pending && widget.onTransfer != null)
                 TextButton(
                   onPressed: widget.onTransfer,
-                  child: Text(cancelled ? 'Retry' : 'Cancel'),
+                  child: Text(
+                    cancelled || failure != null ? 'Retry' : 'Cancel',
+                  ),
                 ),
               if (!pending && widget.onCopy != null)
                 IconButton(

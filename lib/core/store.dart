@@ -8,11 +8,18 @@ import 'package:uuid/uuid.dart';
 
 import 'image_import.dart';
 import 'model.dart';
+import 'partial.dart';
+import 'space.dart';
 
 class CardStore {
   CardStore(this.directory, this.deviceId, {double Function()? clock})
     : clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch.toDouble());
   final Directory directory;
+  final space = DiskSpace();
+  final _writing = <String>{};
+  final failures = <String, String>{};
+  PartialFile partial(CardRecord card) =>
+      PartialFile(attachmentFile(card.file!), card.size!);
   final String deviceId;
   final double Function() clock;
   final Map<String, CardRecord> _records = {};
@@ -37,10 +44,23 @@ class CardStore {
     if (value) {
       _cancelled.add(name);
       await marker.create();
+      if (!_writing.contains(name)) {
+        for (final card in cards.where(
+          (c) => c.file == name && c.size != null,
+        )) {
+          try {
+            await partial(card).discard();
+          } on FileSystemException {
+            // A recovery scan can still have these files open on Windows.
+            // The cancellation marker excludes them from the next sweep.
+          }
+        }
+      }
     } else {
       if (await marker.exists()) await marker.delete();
       _cancelled.remove(name);
     }
+    failures.remove(name);
     changes.add(null);
   });
 
@@ -93,7 +113,12 @@ class CardStore {
     if (!await copy.exists()) {
       final temp = File(p.join(dir.path, '${const Uuid().v4()}.tmp'));
       try {
-        await attachmentFile(record.file!).copy(temp.path);
+        final source = attachmentFile(record.file!);
+        await space.run(
+          dir,
+          await source.length(),
+          (_) => source.copy(temp.path),
+        );
         await temp.rename(copy.path);
       } finally {
         if (await temp.exists()) await temp.delete();
@@ -243,16 +268,37 @@ class CardStore {
     File source, {
     String? name,
     int? confirmedSize,
+    bool staged = false,
     double? timestamp,
   }) async {
     final started = timestamp ?? clock();
     if (confirmedSize != null &&
-        (config.mode != 'lan' ||
-            confirmedSize <= maxFileBytes ||
-            confirmedSize > maxLanFileBytes)) {
+        (config.mode != 'lan' || confirmedSize <= maxFileBytes)) {
       throw const FormatException('Invalid large file confirmation');
     }
-    final file = await _putAttachment(source.openRead(), size: confirmedSize);
+    final String file;
+    if (staged &&
+        p.equals(source.parent.path, p.join(directory.path, 'staging'))) {
+      final size = await source.length();
+      if (confirmedSize == null ? size > maxFileBytes : size != confirmedSize) {
+        throw const FormatException('File size changed');
+      }
+      file = '${await sha256.bind(source.openRead()).single}.bin';
+      if (await source.length() != size) {
+        throw const FormatException('File size changed');
+      }
+      await _publish(source, file, size);
+    } else {
+      file = await space.run(
+        directory,
+        confirmedSize ?? await source.length(),
+        (release) => _putAttachment(
+          source.openRead(),
+          size: confirmedSize,
+          written: release,
+        ),
+      );
+    }
     return _serial(() async {
       if (confirmedSize != null && config.mode != 'lan') {
         throw const FormatException('Large files require LAN mode');
@@ -277,18 +323,54 @@ class CardStore {
     CardRecord card,
     Stream<List<int>> bytes,
     void Function(int) progress,
-    bool Function() stopped,
-  ) async {
+    bool Function() stopped, {
+    int offset = 0,
+    void Function()? received,
+    Future<void>? abort,
+  }) async {
     final name = card.file!;
-    await _putAttachment(
-      bytes,
-      expected: name,
-      size: card.size!,
-      progress: progress,
-      stopped: stopped,
-    );
-    _pendingFiles.remove(name);
-    changes.add(null);
+    final part = partial(card);
+    if (!_writing.add(name)) throw StateError('Already receiving');
+    try {
+      var previous = offset;
+      await space.run(directory, card.size! - offset, (release) async {
+        await part.append(
+          offset,
+          bytes,
+          (count) {
+            release(count - previous);
+            previous = count;
+            progress(count);
+          },
+          stopped,
+          abort,
+        );
+      });
+      received?.call();
+      final digest = await sha256
+          .bind(
+            part.data.openRead().map((chunk) {
+              if (stopped()) throw StateError('Transfer stopped');
+              return chunk;
+            }),
+          )
+          .single;
+      if ('$digest.bin' != name || await part.data.length() != card.size) {
+        throw const FormatException('File verification failed');
+      }
+      if (stopped()) throw StateError('Transfer stopped');
+      await _publish(part.data, name, card.size!);
+      _pendingFiles.remove(name);
+      failures.remove(name);
+      changes.add(null);
+      await part.discard();
+    } on FormatException {
+      await part.discard();
+      rethrow;
+    } finally {
+      _writing.remove(name);
+      if (cancelled(name) || !stillNeeded(card)) await part.discard();
+    }
   }
 
   Future<void> putAttachment(String name, Stream<List<int>> bytes) async {
@@ -300,8 +382,7 @@ class CardStore {
     Stream<List<int>> bytes, {
     String? expected,
     int? size,
-    void Function(int)? progress,
-    bool Function()? stopped,
+    void Function(int)? written,
   }) async {
     final temp = File(
       p.join(directory.path, 'files', '${const Uuid().v4()}.tmp'),
@@ -313,7 +394,6 @@ class CardStore {
       final digest = await sha256
           .bind(
             bytes.timeout(const Duration(seconds: 10)).asyncMap((chunk) async {
-              if (stopped?.call() == true) throw StateError('Cancelled');
               if (size == null && elapsed.elapsed.inSeconds >= 120) {
                 throw TimeoutException('File transfer timed out');
               }
@@ -322,7 +402,7 @@ class CardStore {
                 throw RangeError('File exceeds allowed size');
               }
               await output.writeFrom(chunk);
-              progress?.call(length);
+              written?.call(chunk.length);
               return chunk;
             }),
           )
@@ -335,20 +415,20 @@ class CardStore {
       if (expected != null && name != expected) {
         throw const FormatException('File hash mismatch');
       }
-      final file = attachmentFile(name);
-      if ((await file.stat()).size != length) {
-        if (stopped?.call() == true) throw StateError('Cancelled');
-        try {
-          await temp.rename(file.path);
-        } on FileSystemException {
-          if ((await file.stat()).size != length) {
-            rethrow; // A concurrent transfer won.
-          }
-        }
-      }
+      await _publish(temp, name, length);
       return name;
     } finally {
       if (await temp.exists()) await temp.delete();
+    }
+  }
+
+  Future<void> _publish(File temp, String name, int length) async {
+    final file = attachmentFile(name);
+    if ((await file.stat()).size == length) return;
+    try {
+      await temp.rename(file.path);
+    } on FileSystemException {
+      if ((await file.stat()).size != length) rethrow;
     }
   }
 
@@ -436,6 +516,11 @@ class CardStore {
     final live = cards;
     final used = live.map((c) => c.file).toSet();
     _pendingFiles.retainAll(used.nonNulls);
+    failures.removeWhere((name, _) => !_pendingFiles.contains(name));
+    final keep = {
+      for (final card in live.where(pending))
+        if (!cancelled(card.file!)) '${card.file}.${card.size}',
+    };
     for (final name in _cancelled.difference(used.nonNulls.toSet())) {
       final marker = _marker(name);
       if (await marker.exists()) await marker.delete();
@@ -446,6 +531,20 @@ class CardStore {
       p.join(directory.path, 'files'),
     ).list(followLinks: false)) {
       final name = p.basename(entry.path);
+      if (entry is File &&
+          (name.endsWith('.part') || name.endsWith('.blocks'))) {
+        final base = p.basenameWithoutExtension(name);
+        final hash = p.basenameWithoutExtension(base);
+        if (filePattern.hasMatch(hash) &&
+            !_writing.contains(hash) &&
+            !keep.contains(base)) {
+          try {
+            await entry.delete();
+          } on FileSystemException {
+            // May be open during recovery; try again on the next scan.
+          }
+        }
+      }
       if (entry is File &&
           (filePattern.hasMatch(name) || name.endsWith('.tmp')) &&
           !used.contains(name) &&
