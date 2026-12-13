@@ -5,7 +5,8 @@ import 'dart:math';
 const ttlMs = 24 * 60 * 60 * 1000;
 const maxTextLength = 1024 * 1024;
 const maxImageBytes = 20 * 1024 * 1024;
-const maxFileBytes = maxImageBytes;
+const maxFileBytes = 20 * 1024 * 1024; // Legacy peers and shared folders.
+const maxLanFileBytes = 128 * 1024 * 1024;
 final idPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
 );
@@ -45,11 +46,14 @@ class CardRecord {
     this.text,
     this.image,
     this.file,
+    this.size,
     this.name,
     this.deleted = false,
   });
   final String id, kind, writer;
   final String? text, image, file, name;
+  // Only new, large LAN records carry a size. Keep legacy JSON unchanged.
+  final int? size;
   final double timestamp;
   final int revision;
   final bool deleted;
@@ -66,6 +70,7 @@ class CardRecord {
     if (!deleted && image != null) 'image': image,
     if (!deleted && file != null) 'file': file,
     if (!deleted && name != null) 'name': name,
+    if (!deleted && size != null) 'size': size,
     'deleted': deleted,
   };
   String get canonical => jsonEncode(toJson());
@@ -92,6 +97,15 @@ class CardRecord {
     final text = value['text'], image = value['image'];
     final file = value['file'], name = value['name'];
     final deleted = value['deleted'] as bool;
+    final size = value['size'];
+    if (size != null &&
+        (kind != 'file' ||
+            deleted ||
+            size is! int ||
+            size <= maxFileBytes ||
+            size > maxLanFileBytes)) {
+      throw const FormatException('Invalid LAN file size');
+    }
     if (!deleted &&
         !(switch (kind) {
           'text' => text is String && text.length <= maxTextLength,
@@ -114,6 +128,7 @@ class CardRecord {
       text: !deleted && kind == 'text' ? text as String : null,
       image: !deleted && kind == 'image' ? image as String : null,
       file: !deleted && kind == 'file' ? file as String : null,
+      size: size as int?,
       name: !deleted && kind == 'file' ? name as String : null,
       deleted: deleted,
     );
@@ -133,6 +148,7 @@ class CardRecord {
     text: (deleted ?? this.deleted) ? null : (text ?? this.text),
     image: (deleted ?? this.deleted) ? null : image,
     file: (deleted ?? this.deleted) ? null : file,
+    size: (deleted ?? this.deleted) ? null : size,
     name: (deleted ?? this.deleted) ? null : name,
     deleted: deleted ?? this.deleted,
   );

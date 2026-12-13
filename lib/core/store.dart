@@ -20,6 +20,39 @@ class CardStore {
   final received = StreamController<CardRecord>.broadcast();
   Future<void> _pending = Future.value();
   AppConfig config = AppConfig();
+  final _pendingFiles = <String>{};
+  final _cancelled = <String>{};
+  bool pending(CardRecord card) =>
+      card.size != null && _pendingFiles.contains(card.file);
+  bool cancelled(String name) => _cancelled.contains(name);
+  bool stillNeeded(CardRecord card) {
+    final live = _records[card.id];
+    return live != null && live.file == card.file && !live.expired(clock());
+  }
+
+  File _marker(String name) => File('${attachmentFile(name).path}.cancelled');
+
+  Future<void> setCancelled(String name, bool value) => _serial(() async {
+    final marker = _marker(name);
+    if (value) {
+      _cancelled.add(name);
+      await marker.create();
+    } else {
+      if (await marker.exists()) await marker.delete();
+      _cancelled.remove(name);
+    }
+    changes.add(null);
+  });
+
+  Future<void> _track(CardRecord card) async {
+    if (card.size == null) return;
+    final name = card.file!;
+    if ((await attachmentFile(name).stat()).size == card.size) {
+      _pendingFiles.remove(name);
+    } else {
+      _pendingFiles.add(name);
+    }
+  }
 
   List<CardRecord> get records => List.unmodifiable(_records.values);
   List<CardRecord> get cards =>
@@ -45,12 +78,13 @@ class CardStore {
   Directory _exportDirectory(String id) =>
       Directory(p.join(directory.path, 'exports', id));
 
-  Future<File> exportAttachment(CardRecord card) => _serial(() async {
+  Future<File> exportAttachment(CardRecord card) async {
     final record = _records[card.id];
     if (record == null ||
         record.deleted ||
         record.expired(clock()) ||
-        record.file == null) {
+        record.file == null ||
+        pending(record)) {
       throw const FormatException('File is no longer in the inbox');
     }
     final dir = _exportDirectory(record.id);
@@ -65,8 +99,9 @@ class CardStore {
         if (await temp.exists()) await temp.delete();
       }
     }
+    if (!stillNeeded(record)) throw const FormatException('File expired');
     return copy;
-  });
+  }
 
   Future<T> _serial<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());
@@ -79,6 +114,14 @@ class CardStore {
     await Directory(p.join(directory.path, 'images')).create(recursive: true);
     for (final name in ['files', 'exports']) {
       await Directory(p.join(directory.path, name)).create(recursive: true);
+    }
+    await for (final entry in Directory(
+      p.join(directory.path, 'files'),
+    ).list()) {
+      if (entry.path.endsWith('.cancelled')) {
+        final name = p.basenameWithoutExtension(entry.path);
+        if (filePattern.hasMatch(name)) _cancelled.add(name);
+      }
     }
     final file = File(p.join(directory.path, 'config.json'));
     var persisted = false;
@@ -113,6 +156,7 @@ class CardStore {
       File(p.join(directory.path, 'cards', '${card.id}.json')),
       utf8.encode(card.canonical),
     );
+    await _track(card);
     _records[card.id] = card;
   }
 
@@ -143,6 +187,7 @@ class CardStore {
         final current = _records[card.id];
         final next = current == null ? card : winner(current, card);
         if (current == null || next.canonical != current.canonical) {
+          await _track(next);
           _records[card.id] = next;
           if (current == null && !next.deleted && !next.expired(clock())) {
             received.add(next);
@@ -194,22 +239,57 @@ class CardStore {
     return card;
   });
 
-  Future<CardRecord> addAttachment(File source, {String? name}) =>
-      _serial(() async {
-        final file = await _putAttachment(source.openRead());
-        final card = CardRecord(
-          id: const Uuid().v4(),
-          kind: 'file',
-          timestamp: clock(),
-          revision: 1,
-          writer: deviceId,
-          file: file,
-          name: safeFileName(name ?? p.basename(source.path)),
-        );
-        await _write(card);
-        changes.add(null);
-        return card;
-      });
+  Future<CardRecord> addAttachment(
+    File source, {
+    String? name,
+    int? confirmedSize,
+    double? timestamp,
+  }) async {
+    final started = timestamp ?? clock();
+    if (confirmedSize != null &&
+        (config.mode != 'lan' ||
+            confirmedSize <= maxFileBytes ||
+            confirmedSize > maxLanFileBytes)) {
+      throw const FormatException('Invalid large file confirmation');
+    }
+    final file = await _putAttachment(source.openRead(), size: confirmedSize);
+    return _serial(() async {
+      if (confirmedSize != null && config.mode != 'lan') {
+        throw const FormatException('Large files require LAN mode');
+      }
+      final card = CardRecord(
+        id: const Uuid().v4(),
+        kind: 'file',
+        timestamp: started,
+        size: confirmedSize,
+        revision: 1,
+        writer: deviceId,
+        file: file,
+        name: safeFileName(name ?? p.basename(source.path)),
+      );
+      await _write(card);
+      changes.add(null);
+      return card;
+    });
+  }
+
+  Future<void> receiveLarge(
+    CardRecord card,
+    Stream<List<int>> bytes,
+    void Function(int) progress,
+    bool Function() stopped,
+  ) async {
+    final name = card.file!;
+    await _putAttachment(
+      bytes,
+      expected: name,
+      size: card.size!,
+      progress: progress,
+      stopped: stopped,
+    );
+    _pendingFiles.remove(name);
+    changes.add(null);
+  }
 
   Future<void> putAttachment(String name, Stream<List<int>> bytes) async {
     // Network input must not hold the lock used by local card edits and expiry.
@@ -219,6 +299,9 @@ class CardStore {
   Future<String> _putAttachment(
     Stream<List<int>> bytes, {
     String? expected,
+    int? size,
+    void Function(int)? progress,
+    bool Function()? stopped,
   }) async {
     final temp = File(
       p.join(directory.path, 'files', '${const Uuid().v4()}.tmp'),
@@ -230,29 +313,37 @@ class CardStore {
       final digest = await sha256
           .bind(
             bytes.timeout(const Duration(seconds: 10)).asyncMap((chunk) async {
-              if (elapsed.elapsed.inSeconds >= 120) {
+              if (stopped?.call() == true) throw StateError('Cancelled');
+              if (size == null && elapsed.elapsed.inSeconds >= 120) {
                 throw TimeoutException('File transfer timed out');
               }
               length += chunk.length;
-              if (length > maxFileBytes) {
-                throw RangeError('File exceeds 20 MiB');
+              if (length > (size ?? maxFileBytes)) {
+                throw RangeError('File exceeds allowed size');
               }
               await output.writeFrom(chunk);
+              progress?.call(length);
               return chunk;
             }),
           )
           .single
           .whenComplete(output.close);
+      if (size != null && length != size) {
+        throw const FormatException('File size changed');
+      }
       final name = '$digest.bin';
       if (expected != null && name != expected) {
         throw const FormatException('File hash mismatch');
       }
       final file = attachmentFile(name);
-      if (!await file.exists()) {
+      if ((await file.stat()).size != length) {
+        if (stopped?.call() == true) throw StateError('Cancelled');
         try {
           await temp.rename(file.path);
         } on FileSystemException {
-          if (!await file.exists()) rethrow; // A concurrent transfer won.
+          if ((await file.stat()).size != length) {
+            rethrow; // A concurrent transfer won.
+          }
         }
       }
       return name;
@@ -344,6 +435,12 @@ class CardStore {
   Future<void> _cleanAttachments() async {
     final live = cards;
     final used = live.map((c) => c.file).toSet();
+    _pendingFiles.retainAll(used.nonNulls);
+    for (final name in _cancelled.difference(used.nonNulls.toSet())) {
+      final marker = _marker(name);
+      if (await marker.exists()) await marker.delete();
+      _cancelled.remove(name);
+    }
     final exports = live.where((c) => c.file != null).map((c) => c.id).toSet();
     await for (final entry in Directory(
       p.join(directory.path, 'files'),

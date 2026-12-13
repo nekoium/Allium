@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:allium/controller.dart';
+import 'package:allium/core/model.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/platform.dart';
 import 'package:allium/ui/app.dart';
@@ -42,6 +43,39 @@ void main() {
     }
     await directory.delete(recursive: true);
   });
+
+  testWidgets(
+    'large confirmation shows exact size and pending files cannot be used',
+    (tester) async {
+      final pending = CardRecord(
+        id: const Uuid().v4(),
+        kind: 'file',
+        timestamp: store.clock(),
+        revision: 1,
+        writer: store.deviceId,
+        file: '${'a' * 64}.bin',
+        name: 'pending.zip',
+        size: maxFileBytes + 1,
+      );
+      await tester.runAsync(() => store.merge([pending]));
+      app = AppController(store, _AndroidServices(store));
+      await tester.pumpWidget(AlliumApp(controller: app!));
+      expect(find.byTooltip('Download'), findsNothing);
+      expect(find.byTooltip('Share'), findsNothing);
+      expect(find.text('Cancel'), findsOneWidget);
+      final result = app!.platform.confirmLarge!(
+        'archive.zip',
+        maxFileBytes + 1,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('archive.zip'), findsOneWidget);
+      expect(find.textContaining('20971521 bytes'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pumpAndSettle();
+      expect(await result, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('long notes collapse by rendered lines and can be toggled', (
     tester,
