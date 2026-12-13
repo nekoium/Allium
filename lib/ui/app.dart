@@ -41,9 +41,35 @@ class _InboxPageState extends State<InboxPage> {
   void initState() {
     super.initState();
     app.addListener(_refresh);
+    app.platform.confirmLarge = _confirmLarge;
     errors = app.errors.stream.listen(_error);
     query.addListener(_refresh);
     HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  Future<bool> _confirmLarge(String name, int bytes) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Send large file?'),
+            scrollable: true,
+            content: Text(
+              '$name\n${(bytes / 1048576).toStringAsFixed(2)} MiB ($bytes bytes)',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Send'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   void _refresh() {
@@ -66,6 +92,7 @@ class _InboxPageState extends State<InboxPage> {
 
   bool _key(KeyEvent event) {
     if (!Platform.isWindows || event is! KeyDownEvent) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       unawaited(windowManager.hide());
       return true;
@@ -95,6 +122,7 @@ class _InboxPageState extends State<InboxPage> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
+    app.platform.confirmLarge = null;
     app.removeListener(_refresh);
     app.setSettingsVisible(false);
     unawaited(errors?.cancel());
@@ -276,6 +304,11 @@ class _InboxPageState extends State<InboxPage> {
             store: app.store,
             index: index,
             onError: _error,
+            progress: card.size == null ? null : app.progress(card.file!),
+            onTransfer:
+                app.store.pending(card) && app.store.config.mode == 'lan'
+                ? () => app.run(() => app.toggleTransfer(card.file!))
+                : null,
             onCopy: card.kind == 'text' || app.platform.isWindows
                 ? () => app.run(() => app.platform.copy(card))
                 : null,

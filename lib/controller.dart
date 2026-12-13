@@ -75,6 +75,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   PeerSync? _lan;
+  int? progress(String name) => _lan?.progress(name);
+  Future<void> toggleTransfer(String name) async {
+    if (store.cancelled(name)) {
+      await store.setCancelled(name, false);
+      await tick();
+    } else {
+      await _lan?.cancel(name);
+    }
+  }
+
   Future<void>? _configuration;
   Timer? _timer;
   StreamSubscription<void>? _changes;

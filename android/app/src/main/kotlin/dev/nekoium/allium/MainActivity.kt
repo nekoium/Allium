@@ -37,6 +37,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPicker: MethodChannel.Result? = null
 
     companion object {
+        private val imports = Executors.newFixedThreadPool(2)
         private var importsReady = false // The cached Flutter engine can outlive the Activity.
     }
 
@@ -65,19 +66,20 @@ class MainActivity : FlutterActivity() {
             .filter { it.scheme == "content" }
 
     private fun importUris(uris: List<Uri>, finished: () -> Unit = {}) {
-        io.execute {
-            try {
-                // Dispatch each file as it becomes available, so batches do not duplicate all their bytes in memory.
-                for (uri in uris.distinct()) {
-                    try {
-                        val file = attachments.prepare(uri)
-                        main.post { filesChannel?.invokeMethod("importFiles", listOf(file)) }
-                    } catch (error: Exception) {
-                        main.post { filesChannel?.invokeMethod("importError", error.message ?: "Cannot import file") }
-                    }
+        val unique = uris.distinct()
+        var remaining = unique.size // Only mutated on the main thread.
+        if (remaining == 0) return finished()
+        for (uri in unique) {
+            val started = System.currentTimeMillis()
+            imports.execute {
+                try {
+                    val file = attachments.prepare(uri) + ("started" to started)
+                    main.post { filesChannel?.invokeMethod("importFiles", listOf(file)) }
+                } catch (error: Exception) {
+                    main.post { filesChannel?.invokeMethod("importError", error.message ?: "Cannot import file") }
+                } finally {
+                    main.post { if (--remaining == 0) finished() }
                 }
-            } finally {
-                main.post { finished() }
             }
         }
     }

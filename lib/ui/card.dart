@@ -18,6 +18,8 @@ class InboxCard extends StatefulWidget {
     this.onCopy,
     this.onDownload,
     this.onShare,
+    this.progress,
+    this.onTransfer,
     required this.onDelete,
     required this.onEdit,
     required this.onError,
@@ -26,7 +28,8 @@ class InboxCard extends StatefulWidget {
   final CardRecord card;
   final CardStore store;
   final int index;
-  final VoidCallback? onCopy, onDownload, onShare;
+  final VoidCallback? onCopy, onDownload, onShare, onTransfer;
+  final int? progress;
   final VoidCallback onDelete;
   final Future<void> Function(String) onEdit;
   final void Function(Object) onError;
@@ -266,6 +269,9 @@ class _InboxCardState extends State<InboxCard> {
 
   @override
   Widget build(BuildContext context) {
+    final pending = widget.store.pending(widget.card);
+    final cancelled = pending && widget.store.cancelled(widget.card.file!);
+    final fraction = pending ? (widget.progress ?? 0) / widget.card.size! : 0.0;
     final time = DateTime.fromMillisecondsSinceEpoch(
       widget.card.timestamp.round(),
     );
@@ -312,6 +318,18 @@ class _InboxCardState extends State<InboxCard> {
               ),
             },
           ),
+          if (pending) ...[
+            LinearProgressIndicator(value: fraction),
+            Text(
+              cancelled
+                  ? 'Cancelled'
+                  : widget.progress == null
+                  ? 'Waiting for transfer'
+                  : fraction == 1
+                  ? 'Verifying…'
+                  : '${(fraction * 100).floor()}% of ${(widget.card.size! / 1048576).toStringAsFixed(1)} MiB',
+            ),
+          ],
           Row(
             children: [
               Expanded(
@@ -330,13 +348,18 @@ class _InboxCardState extends State<InboxCard> {
                   ),
                 ),
               ),
-              if (widget.onCopy != null)
+              if (pending && widget.onTransfer != null)
+                TextButton(
+                  onPressed: widget.onTransfer,
+                  child: Text(cancelled ? 'Retry' : 'Cancel'),
+                ),
+              if (!pending && widget.onCopy != null)
                 IconButton(
                   tooltip: 'Copy',
                   onPressed: widget.onCopy,
                   icon: const Icon(Icons.content_copy, size: 19, color: plum),
                 ),
-              if (widget.onDownload != null)
+              if (!pending && widget.onDownload != null)
                 IconButton(
                   tooltip: 'Download',
                   onPressed: widget.onDownload,
@@ -346,7 +369,7 @@ class _InboxCardState extends State<InboxCard> {
                     color: plum,
                   ),
                 ),
-              if (widget.onShare != null)
+              if (!pending && widget.onShare != null)
                 IconButton(
                   tooltip: 'Share',
                   onPressed: widget.onShare,

@@ -16,14 +16,16 @@ import java.io.OutputStream
 
 internal const val MAX_FILE_BYTES = 20 * 1024 * 1024
 
-internal fun InputStream.copyAttachmentTo(output: OutputStream) {
+private const val MAX_LAN_BYTES = 128 * 1024 * 1024
+
+internal fun InputStream.copyAttachmentTo(output: OutputStream, limit: Int = MAX_FILE_BYTES) {
     val buffer = ByteArray(64 * 1024)
     var total = 0
     while (true) {
         val count = read(buffer)
         if (count < 0) break
         total += count
-        require(total <= MAX_FILE_BYTES) { "File exceeds 20 MiB" }
+        require(total <= limit) { "File exceeds ${limit / 1024 / 1024} MiB" }
         output.write(buffer, 0, count)
     }
 }
@@ -40,12 +42,12 @@ internal class AttachmentFiles(private val activity: MainActivity) {
         }
     }
 
-    fun stage(uri: Uri): File {
+    fun stage(uri: Uri, limit: Int = MAX_FILE_BYTES): File {
         require(uri.scheme == "content") { "File provider unavailable" }
         val file = File.createTempFile("transfer-", ".tmp", temp)
         try {
             resolver.openInputStream(uri)!!.use { input ->
-                file.outputStream().use { input.copyAttachmentTo(it) }
+                file.outputStream().use { input.copyAttachmentTo(it, limit) }
             }
             return file
         } catch (error: Throwable) {
@@ -60,14 +62,16 @@ internal class AttachmentFiles(private val activity: MainActivity) {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "Allium-file"
         val image = resolver.getType(uri)?.startsWith("image/") == true
-        return mapOf("path" to stage(uri).absolutePath, "name" to name, "image" to image)
+        val staged = stage(uri, if (image) MAX_FILE_BYTES else MAX_LAN_BYTES)
+        return mapOf("path" to staged.absolutePath, "name" to name, "image" to image)
     }
 
     fun storedFile(path: String): File {
         val file = File(path).canonicalFile
         val root = File(activity.filesDir, "Allium").canonicalFile
         require(file.parentFile?.parentFile == root && file.parentFile?.name in listOf("images", "files"))
-        require(file.isFile && file.length() <= MAX_FILE_BYTES) { "File unavailable" }
+        val limit = if (file.parentFile?.name == "files") MAX_LAN_BYTES else MAX_FILE_BYTES
+        require(file.isFile && file.length() <= limit) { "File unavailable" }
         return file
     }
 
@@ -112,7 +116,7 @@ internal class AttachmentFiles(private val activity: MainActivity) {
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Cannot create download")
         try {
-            resolver.openOutputStream(uri)!!.use { output -> file.inputStream().use { it.copyAttachmentTo(output) } }
+            resolver.openOutputStream(uri)!!.use { output -> file.inputStream().use { it.copyAttachmentTo(output, MAX_LAN_BYTES) } }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) == 1)
             return resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) "${Environment.DIRECTORY_DOWNLOADS}/${it.getString(0)}" else null

@@ -29,6 +29,8 @@ class PlatformServices with WindowListener, TrayListener {
   DateTime _keepVisibleUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool pairingPrompt = false;
   bool modal = false;
+  Future<bool> Function(String, int)? confirmLarge;
+  Future<void> _dialogs = Future.value();
   bool _notifierReady = false;
   bool _desktopReady = false;
   bool? _backgroundSync;
@@ -60,7 +62,7 @@ class PlatformServices with WindowListener, TrayListener {
       } else if (call.method == 'droppedFiles') {
         await _importPaths((call.arguments as List).cast<String>());
       } else if (call.method == 'importFiles') {
-        await _importAndroid((call.arguments as List).cast<Map>());
+        await importStaged((call.arguments as List).cast<Map>());
       } else if (call.method == 'importText') {
         await _runImport(() => store.addText(call.arguments as String));
       } else if (call.method == 'importError') {
@@ -179,23 +181,30 @@ class PlatformServices with WindowListener, TrayListener {
   }
 
   Future<void> _importPaths(List<String> paths) async {
-    for (final path in paths) {
-      final file = File(path);
-      if (await FileSystemEntity.type(path, followLinks: false) ==
-          FileSystemEntityType.file) {
-        await _runImport(() => _importFile(file, p.basename(path)));
+    final queue = paths.iterator;
+    Future<void> worker() async {
+      while (queue.moveNext()) {
+        final path = queue.current;
+        final file = File(path);
+        if (await FileSystemEntity.type(path, followLinks: false) ==
+            FileSystemEntityType.file) {
+          await _runImport(() => importFile(file, p.basename(path)));
+        }
       }
     }
+
+    await Future.wait([worker(), worker()]);
   }
 
-  Future<void> _importAndroid(List<Map> entries) async {
+  Future<void> importStaged(List<Map> entries) async {
     for (final entry in entries) {
       final file = File(entry['path'] as String);
       try {
         await _runImport(
-          () => _importFile(
+          () => importFile(
             file,
             entry['name'] as String,
+            timestamp: (entry['started'] as num?)?.toDouble(),
             image: entry['image'] == true,
           ),
         );
@@ -205,23 +214,53 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
-  Future<void> _importFile(File file, String name, {bool image = false}) async {
-    if (await file.length() > maxFileBytes) {
-      throw const FormatException('File exceeds 20 MiB');
-    }
+  Future<void> importFile(
+    File file,
+    String name, {
+    bool image = false,
+    double? timestamp,
+  }) async {
+    final started = timestamp ?? store.clock();
+    final length = await file.length();
     if (image ||
         RegExp(
           r'\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?|ico)$',
           caseSensitive: false,
         ).hasMatch(name)) {
       try {
-        await store.addImage(await file.readAsBytes());
+        if (length > maxImageBytes) {
+          throw const FormatException('Image exceeds 20 MiB');
+        }
+        final input = await file.open();
+        final bytes = await input.read(length + 1).whenComplete(input.close);
+        if (bytes.length != length) {
+          throw const FormatException('Image size changed');
+        }
+        await store.addImage(bytes);
         return;
       } on FormatException catch (error) {
         if (error.message != 'Unsupported image') rethrow;
       }
     }
-    await store.addAttachment(file, name: name);
+    if (length > maxFileBytes) {
+      if (store.config.mode != 'lan') {
+        throw const FormatException('Folder files cannot exceed 20 MiB');
+      }
+      if (length > maxLanFileBytes) {
+        throw const FormatException('File exceeds 128 MiB');
+      }
+      final answer = _dialogs.then(
+        (_) async => await confirmLarge?.call(name, length) ?? false,
+      );
+      _dialogs = answer.then<void>((_) {}, onError: (Object _) {});
+      if (!await answer) return;
+    }
+    await store.addAttachment(
+      file,
+      name: name,
+      timestamp: started,
+      confirmedSize: length > maxFileBytes ? length : null,
+    );
   }
 
   Future<void> paste() async {
@@ -262,9 +301,12 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
-  File _cardFile(CardRecord card) => card.file != null
-      ? store.attachmentFile(card.file!)
-      : store.imageFile(card.image!);
+  File _cardFile(CardRecord card) {
+    if (store.pending(card)) throw StateError('File not ready');
+    return card.file != null
+        ? store.attachmentFile(card.file!)
+        : store.imageFile(card.image!);
+  }
 
   String _cardFileName(CardRecord card) =>
       card.name ?? 'Allium-${card.id}.${card.image!.split('.').last}';
