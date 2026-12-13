@@ -53,6 +53,8 @@ class PlatformServices with WindowListener, TrayListener {
         _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
         if (Platform.isWindows) await show();
         events.add(call.arguments as String? ?? 'open');
+      } else if (call.method == 'showWindow') {
+        await show();
       } else if (call.method == 'toggleWindow') {
         await toggle();
       } else if (call.method == 'droppedFiles') {
@@ -90,15 +92,6 @@ class PlatformServices with WindowListener, TrayListener {
       trayManager.addListener(this);
       await trayManager.setIcon('assets/allium.ico');
       await trayManager.setToolTip('Allium');
-      await trayManager.setContextMenu(
-        Menu(
-          items: [
-            MenuItem(key: 'open', label: 'Allium'),
-            MenuItem.separator(),
-            MenuItem(key: 'exit', label: 'Exit'),
-          ],
-        ),
-      );
     }
     try {
       await native.invokeMethod<void>('initNotifications');
@@ -401,20 +394,6 @@ class PlatformServices with WindowListener, TrayListener {
   @override
   void onTrayIconMouseDown() {
     unawaited(show());
-  }
-
-  @override
-  void onTrayIconRightMouseDown() {
-    unawaited(trayManager.popUpContextMenu());
-  }
-
-  @override
-  void onTrayMenuItemClick(MenuItem menuItem) {
-    if (menuItem.key == 'exit') {
-      unawaited(windowManager.destroy());
-    } else {
-      unawaited(show());
-    }
   }
 
   Future<void> dispose() async {
