@@ -199,6 +199,14 @@ bool FlutterWindow::OnCreate() {
       }
       if (hotkey_registered_) result->Success();
       else result->Error("hotkey", Utf8FromUtf16(ToggleShortcut().c_str()) + " is unavailable");
+    } else if (call.method_name() == "availableBytes") {
+      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      ULARGE_INTEGER free_bytes{};
+      if (path && GetDiskFreeSpaceExW(Wide(*path).c_str(), &free_bytes, nullptr, nullptr)) {
+        result->Success(flutter::EncodableValue(static_cast<int64_t>(free_bytes.QuadPart)));
+      } else {
+        result->Success();
+      }
     } else if (call.method_name() == "clipboardFiles") {
       flutter::EncodableList paths;
       if (IsClipboardFormatAvailable(CF_HDROP)) {

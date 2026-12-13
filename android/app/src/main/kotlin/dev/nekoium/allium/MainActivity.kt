@@ -76,7 +76,7 @@ class MainActivity : FlutterActivity() {
                     val file = attachments.prepare(uri) + ("started" to started)
                     main.post { filesChannel?.invokeMethod("importFiles", listOf(file)) }
                 } catch (error: Exception) {
-                    main.post { filesChannel?.invokeMethod("importError", error.message ?: "Cannot import file") }
+                    main.post { filesChannel?.invokeMethod("importError", fileError(error) ?: "Cannot import file") }
                 } finally {
                     main.post { if (--remaining == 0) finished() }
                 }
@@ -145,6 +145,8 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                } else if (call.method == "reserveBytes") {
+                    result.success(TransferSpace.adjust(filesDir, (call.arguments as Number).toLong()))
                 } else if (call.method == "initImports") {
                     importsReady = true
                     io.execute { attachments.purgeTemporaryFiles() }
@@ -336,7 +338,7 @@ class MainActivity : FlutterActivity() {
                                 else -> throw IllegalArgumentException("Unknown method")
                             }
                             main.post { result.success(value) }
-                        } catch (error: Throwable) { main.post { result.error("files", error.message, null) } }
+                        } catch (error: Throwable) { main.post { result.error("files", fileError(error), null) } }
                     }
                 }
             }

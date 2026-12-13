@@ -6,7 +6,6 @@ const ttlMs = 24 * 60 * 60 * 1000;
 const maxTextLength = 1024 * 1024;
 const maxImageBytes = 20 * 1024 * 1024;
 const maxFileBytes = 20 * 1024 * 1024; // Legacy peers and shared folders.
-const maxLanFileBytes = 128 * 1024 * 1024;
 final idPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
 );
@@ -99,11 +98,7 @@ class CardRecord {
     final deleted = value['deleted'] as bool;
     final size = value['size'];
     if (size != null &&
-        (kind != 'file' ||
-            deleted ||
-            size is! int ||
-            size <= maxFileBytes ||
-            size > maxLanFileBytes)) {
+        (kind != 'file' || deleted || size is! int || size <= maxFileBytes)) {
       throw const FormatException('Invalid LAN file size');
     }
     if (!deleted &&

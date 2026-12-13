@@ -206,6 +206,7 @@ class PlatformServices with WindowListener, TrayListener {
             entry['name'] as String,
             timestamp: (entry['started'] as num?)?.toDouble(),
             image: entry['image'] == true,
+            staged: true,
           ),
         );
       } finally {
@@ -218,6 +219,7 @@ class PlatformServices with WindowListener, TrayListener {
     File file,
     String name, {
     bool image = false,
+    bool staged = false,
     double? timestamp,
   }) async {
     final started = timestamp ?? store.clock();
@@ -246,9 +248,6 @@ class PlatformServices with WindowListener, TrayListener {
       if (store.config.mode != 'lan') {
         throw const FormatException('Folder files cannot exceed 20 MiB');
       }
-      if (length > maxLanFileBytes) {
-        throw const FormatException('File exceeds 128 MiB');
-      }
       final answer = _dialogs.then(
         (_) async => await confirmLarge?.call(name, length) ?? false,
       );
@@ -260,6 +259,7 @@ class PlatformServices with WindowListener, TrayListener {
       name: name,
       timestamp: started,
       confirmedSize: length > maxFileBytes ? length : null,
+      staged: staged,
     );
   }
 
@@ -375,7 +375,11 @@ class PlatformServices with WindowListener, TrayListener {
       }
     }
     try {
-      await file.copy(target.path);
+      await store.space.run(
+        directory,
+        await file.length(),
+        (_) => file.copy(target.path),
+      );
       return target.path;
     } catch (_) {
       await target.delete();

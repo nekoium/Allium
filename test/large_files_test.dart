@@ -23,8 +23,11 @@ class SlowStore extends CardStore {
     CardRecord card,
     Stream<List<int>> bytes,
     void Function(int) progress,
-    bool Function() stopped,
-  ) {
+    bool Function() stopped, {
+    int offset = 0,
+    void Function()? received,
+    Future<void>? abort,
+  }) {
     final gate = Completer<void>();
     gates.add(gate);
     var first = true;
@@ -41,7 +44,15 @@ class SlowStore extends CardStore {
       }
     }
 
-    return super.receiveLarge(card, throttled(), progress, stopped);
+    return super.receiveLarge(
+      card,
+      throttled(),
+      progress,
+      stopped,
+      offset: offset,
+      received: received,
+      abort: abort,
+    );
   }
 }
 
@@ -121,11 +132,16 @@ void main() {
         throwsFormatException,
       );
       sender.config.mode = 'lan';
-      await expectLater(
-        platform.importFile(await source(maxLanFileBytes + 1), 'huge'),
-        throwsFormatException,
-      );
-      expect(prompts, hasLength(1));
+      for (final bytes in [
+        128 * mib + 1,
+        2000000000,
+        1 << 31,
+        1 << 32,
+        (1 << 32) + 1,
+      ]) {
+        await platform.importFile(await source(bytes, 'huge'), 'huge');
+        expect(prompts.last, ('huge', bytes));
+      }
       platform.confirmLarge = (_, _) async {
         await file.writeAsString('changed');
         return true;
@@ -311,18 +327,25 @@ void main() {
       send = PeerSync(sender);
       await send.start(address: InternetAddress.loopbackIPv4, port: port);
       receiver.corrupt = true;
+      await receive.retry(name);
       await start();
+      await until(
+        () => receiver.gates.length == 2 && receiver.starts.length == 2,
+      );
       receiver.gates.last.complete();
       await until(() => receive.progress(name) == null);
       expect(await receiver.attachmentFile(name).exists(), isFalse);
       receiver.corrupt = false;
+      expect(receiver.failures[name], contains('Verification'));
+      await receive.retry(name);
       await start();
       await receive.cancel(name);
       receiver.gates.last.complete();
       await until(() => receive.progress(name) == null);
       await receive.sync();
       expect(receiver.gates, hasLength(3));
-      expect(receiver.starts, [42, 42, 42]);
+      expect(receiver.starts.first, 42);
+      expect(receiver.starts.last, 42);
       await receive.close();
       await receiver.close();
       receiver = SlowStore(receiver.directory, receiver.deviceId);

@@ -6,12 +6,28 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import 'model.dart';
+import 'space.dart';
 import 'store.dart';
 
 const maxMetadataBytes = 32 * 1024 * 1024;
 const _filesCapability = 'x-allium-files';
 const _large = 'x-allium-large-files';
 const _wanted = 'x-allium-want-file';
+const _resume = 'x-allium-resume';
+const _offset = 'x-allium-offset';
+const _legacyLimit =
+    128 * 1024 * 1024; // v0.2.1 rejects the entire list above this.
+
+String _range(int offset, int size) => 'bytes $offset-${size - 1}/$size';
+
+// Flush with backpressure. A healthy stream never has an overall deadline.
+Future<void> _sendBytes(IOSink sink, File file, int offset) async {
+  const gap = Duration(seconds: 30);
+  await for (final chunk in file.openRead(offset).timeout(gap)) {
+    sink.add(chunk);
+    await sink.flush().timeout(gap);
+  }
+}
 
 enum PeerConnectionState { waiting, syncing, synced, offline }
 
@@ -39,6 +55,10 @@ class _PeerConnection {
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
   bool supportsFiles = false, supportsLarge = false;
+  bool resumable = false;
+  int offset = 0;
+  bool accepts(int size) =>
+      supportsLarge && (resumable || size <= _legacyLimit);
   String? wanted;
 
   Future<HttpClientRequest> _open(String method, String path) async {
@@ -49,6 +69,7 @@ class _PeerConnection {
     req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${peer.key}');
     req.headers.set(_filesCapability, '1');
     req.headers.set(_large, '1');
+    req.headers.set(_resume, '1');
     return req;
   }
 
@@ -62,36 +83,47 @@ class _PeerConnection {
     return res;
   }
 
-  Future<HttpClientResponse?> downloadFile(String name, {int? size}) async {
+  Future<HttpClientResponse?> downloadFile(
+    String name, {
+    int? size,
+    int offset = 0,
+  }) async {
     final req = await _open('GET', '/v1/files/$name');
+    if (offset > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
     final res = await req.close().timeout(const Duration(seconds: 5));
     if (res.statusCode == HttpStatus.notFound) {
       await res.drain<void>().timeout(const Duration(seconds: 5));
       return null;
     }
-    if (res.statusCode != HttpStatus.ok ||
+    if (res.statusCode !=
+            (offset > 0 ? HttpStatus.partialContent : HttpStatus.ok) ||
+        (offset > 0 &&
+            res.headers.value(HttpHeaders.contentRangeHeader) !=
+                _range(offset, size!)) ||
         (size != null
-            ? res.contentLength != size
+            ? res.contentLength != size - offset
             : res.contentLength > maxFileBytes)) {
       throw const FormatException('Invalid file response');
     }
     return res;
   }
 
-  Future<void> uploadFile(String name, File file, {int? size}) async {
+  Future<void> uploadFile(
+    String name,
+    File file, {
+    int? size,
+    int offset = 0,
+  }) async {
     final length = await file.length();
     if (size == null ? length > maxFileBytes : length != size) {
       throw const FormatException('Unexpected file size');
     }
     final req = await _open('PUT', '/v1/files/$name');
-    req.contentLength = length;
-    await req
-        .addStream(file.openRead())
-        .timeout(
-          req.contentLength > maxFileBytes
-              ? const Duration(minutes: 30)
-              : const Duration(seconds: 30),
-        );
+    req.contentLength = length - offset;
+    if (offset > 0) {
+      req.headers.set(HttpHeaders.contentRangeHeader, _range(offset, length));
+    }
+    await _sendBytes(req, file, offset);
     await (await _response(req))
         .drain<void>()
         .timeout(const Duration(seconds: 5));
@@ -113,8 +145,12 @@ class _PeerConnection {
     if (method == 'GET' && path == '/v1/records') {
       supportsFiles = res.headers.value(_filesCapability) == '1';
       supportsLarge = supportsFiles && res.headers.value(_large) == '1';
+      resumable = supportsLarge && res.headers.value(_resume) == '1';
     } else if (method == 'POST' && supportsLarge) {
       wanted = res.headers.value(_wanted);
+      if (resumable) {
+        offset = int.tryParse(res.headers.value(_offset) ?? '0') ?? -1;
+      }
     }
     return readLimited(res, limit).timeout(const Duration(seconds: 10));
   }
@@ -135,54 +171,114 @@ class PeerSync extends ChangeNotifier {
   final _sending = <(String, String), Future<void>>{};
   final _abort = <String, void Function()>{};
   final _progress = <String, int>{};
+  final _prepared = <String, int>{};
+  final _attempts = <String, int>{};
+  final _after = <String, DateTime>{};
   int? progress(String name) => _progress[name];
 
   Future<void> cancel(String name) async {
     _abort[name]?.call();
+    _prepared.remove(name);
     await store.setCancelled(name, true);
+  }
+
+  Future<void> retry(String name) async {
+    _after.remove(name);
+    _attempts.remove(name);
+    await store.setCancelled(name, false);
   }
 
   bool _want(CardRecord card) =>
       !_closed &&
       store.pending(card) &&
       !store.cancelled(card.file!) &&
+      !store.failures.containsKey(card.file) &&
+      !(_after[card.file]?.isAfter(clock()) ?? false) &&
       !_receiving.containsKey(card.file) &&
       _receiving.length < 2;
 
   Future<void> _receive(
     CardRecord card,
-    Future<Stream<List<int>>?> Function() open, [
+    Future<Stream<List<int>>?> Function(int)? open,
+    bool resume, [
     void Function()? abort,
   ]) {
     final name = card.file!;
-    var stopped = false;
+    final stop = Completer<void>();
     _abort[name] = () {
-      stopped = true;
+      if (!stop.isCompleted) stop.complete();
       abort?.call();
     };
     final timer = Stopwatch()..start();
+    bool done() =>
+        stop.isCompleted ||
+        _closed ||
+        store.cancelled(name) ||
+        !store.stillNeeded(card);
     _progress[name] = 0;
     final task = () async {
       try {
-        final stream = await open();
-        if (stream == null || stopped) return;
+        final saved = _prepared.remove(name);
+        final offset = resume
+            ? saved ?? await store.partial(card).recover(done)
+            : 0;
+        if (done()) return;
+        // A POST must not wait for a multi-GB prefix scan. Advertise the
+        // verified offset on the next exchange, or use it for a local pull.
+        if (open == null) {
+          _prepared[name] = offset;
+          return;
+        }
+        _progress[name] = offset;
+        final stream = await open(offset);
+        if (done()) return;
+        if (stream == null) throw const HttpException('File unavailable');
         await store.receiveLarge(
           card,
           stream,
           (count) {
-            if (_closed || stopped) return;
+            if (_closed || stop.isCompleted) return;
             _progress[name] = count;
-            if (timer.elapsedMilliseconds >= 150) {
+            if (count == card.size || timer.elapsedMilliseconds >= 150) {
               timer.reset();
               notifyListeners();
             }
           },
-          () =>
-              stopped ||
-              _closed ||
-              store.cancelled(name) ||
-              !store.stillNeeded(card),
+          done,
+          offset: offset,
+          abort: stop.future,
+          received: stream is HttpRequest
+              ? () {
+                  // A multi-GB final hash may take longer than the HTTP ack timeout.
+                  // Only the subsequent record exchange advertises verified files.
+                  stream.response.statusCode = HttpStatus.accepted;
+                  stream.response.close().ignore();
+                }
+              : null,
         );
+        _attempts.remove(name);
+        _after.remove(name);
+      } catch (error) {
+        if (!done()) {
+          final attempt = (_attempts[name] ?? 0) + 1;
+          _attempts[name] = attempt;
+          if (error is LowSpace ||
+              error is FileSystemException ||
+              error is FormatException ||
+              attempt > 4) {
+            store.failures[name] = switch (error) {
+              LowSpace() => error.toString(),
+              FileSystemException() =>
+                'Cannot write file. Check storage and retry.',
+              FormatException() =>
+                'Verification failed. Retry to download again.',
+              _ => 'Transfer interrupted. Check the connection and retry.',
+            };
+          } else {
+            _after[name] = clock().add(Duration(seconds: 1 << attempt));
+          }
+        }
+        rethrow;
       } finally {
         _abort.remove(name);
         _receiving.remove(name);
@@ -200,11 +296,16 @@ class PeerSync extends ChangeNotifier {
     unawaited(
       _receive(
             card,
-            () => transfer.downloadFile(card.file!, size: card.size),
+            (offset) => transfer.downloadFile(
+              card.file!,
+              size: card.size,
+              offset: offset,
+            ),
+            peer.resumable,
             transfer.close,
           )
           .catchError((Object _) {
-            /* Next record exchange restarts from zero. */
+            /* The receiver owns the retry schedule. */
           })
           .whenComplete(transfer.close),
     );
@@ -216,13 +317,24 @@ class PeerSync extends ChangeNotifier {
       return;
     }
     final card = store.cards
-        .where((c) => c.file == name && c.size != null && !store.pending(c))
+        .where(
+          (c) =>
+              c.file == name &&
+              c.size != null &&
+              peer.accepts(c.size!) &&
+              !store.pending(c),
+        )
         .firstOrNull;
-    if (card == null) return;
+    if (card == null || peer.offset < 0 || peer.offset >= card.size!) return;
     final transfer = _PeerConnection(peer.peer, peer.address);
     _connections.add(transfer);
     _sending[key] = transfer
-        .uploadFile(name, store.attachmentFile(name), size: card.size)
+        .uploadFile(
+          name,
+          store.attachmentFile(name),
+          size: card.size,
+          offset: peer.offset,
+        )
         .catchError((Object _) {
           // The receiver may cancel, or start a simultaneous pull.
         })
@@ -331,6 +443,9 @@ class PeerSync extends ChangeNotifier {
   }
 
   Future<void> _serve(HttpRequest request) async {
+    final large = request.headers.value(_large) == '1';
+    final resume = large && request.headers.value(_resume) == '1';
+    bool accepts(int size) => large && (resume || size <= _legacyLimit);
     try {
       if (request.uri.path.startsWith('/v1/pair/') && pairingHandler != null) {
         await pairingHandler!(request);
@@ -341,11 +456,12 @@ class PeerSync extends ChangeNotifier {
         request.response.headers.contentType = ContentType.json;
         request.response.headers.set(_filesCapability, '1');
         request.response.headers.set(_large, '1');
-        final large = request.headers.value(_large) == '1';
+        request.response.headers.set(_resume, '1');
         final files = request.headers.value(_filesCapability) == '1';
         final records = <CardRecord>[];
         for (final record in store.records) {
-          if (record.size != null && (!large || store.pending(record))) {
+          if (record.size != null &&
+              (!accepts(record.size!) || store.pending(record))) {
             continue;
           }
           if (record.kind != 'file' ||
@@ -367,7 +483,7 @@ class PeerSync extends ChangeNotifier {
         final ready = <CardRecord>[];
         for (final card in records) {
           if (card.size != null) {
-            if (request.headers.value(_large) == '1') ready.add(card);
+            if (accepts(card.size!)) ready.add(card);
           } else if (card.file == null ||
               await store.attachmentFile(card.file!).exists()) {
             ready.add(card);
@@ -380,6 +496,18 @@ class PeerSync extends ChangeNotifier {
             .toSet();
         for (final card in store.cards) {
           if (offered.contains(card.file) && _want(card)) {
+            if (resume && !_prepared.containsKey(card.file)) {
+              final exists = await store.partial(card).data.exists();
+              if (!_want(card)) continue;
+              if (exists) {
+                unawaited(_receive(card, null, true).catchError((Object _) {}));
+                continue;
+              }
+              _prepared[card.file!] = 0;
+            }
+            if (resume) {
+              request.response.headers.set(_offset, _prepared[card.file!]!);
+            }
             request.response.headers.set(_wanted, card.file!);
             break;
           }
@@ -389,21 +517,34 @@ class PeerSync extends ChangeNotifier {
         final name = request.uri.path.substring('/v1/files/'.length);
         final file = store.attachmentFile(name);
         if (request.method == 'PUT') {
-          if (request.contentLength > maxFileBytes) {
+          final range = request.headers.value(HttpHeaders.contentRangeHeader);
+          if (request.contentLength > maxFileBytes || range != null) {
             final card = store.cards
-                .where((c) => c.file == name && c.size == request.contentLength)
+                .where(
+                  (c) => c.file == name && c.size != null && accepts(c.size!),
+                )
                 .firstOrNull;
-            if (request.headers.value(_large) != '1' || card == null) {
+            if (card == null ||
+                request.contentLength <= 0 ||
+                request.contentLength > card.size!) {
               throw RangeError('Request too large');
             }
-            if (!_want(card)) {
+            final start = card.size! - request.contentLength;
+            if (!_want(card) ||
+                (start == 0
+                    ? range != null
+                    : !resume || range != _range(start, card.size!)) ||
+                (resume && start != _prepared[name])) {
               request.response.statusCode = HttpStatus.conflict;
               return;
             }
             // Cancelling the input subscription closes this dedicated upload.
             request.response.persistentConnection = false;
-            await _receive(card, () async => request);
-            request.response.statusCode = HttpStatus.noContent;
+            try {
+              await _receive(card, (_) async => request, resume);
+            } catch (_) {
+              if (request.response.statusCode != HttpStatus.accepted) rethrow;
+            }
             return;
           }
           if (_fileUploads >= 4) {
@@ -422,14 +563,27 @@ class PeerSync extends ChangeNotifier {
             await file.exists()) {
           request.response.headers.contentType = ContentType.binary;
           final length = await file.length();
-          if (length > maxFileBytes &&
-              (request.headers.value(_large) != '1' ||
-                  length > maxLanFileBytes)) {
+          if (length > maxFileBytes && !accepts(length)) {
             throw RangeError('Unsupported size');
           }
-          request.response.contentLength = length;
+          var start = 0;
+          final range = request.headers.value(HttpHeaders.rangeHeader);
+          if (range != null) {
+            final match = RegExp(r'^bytes=([0-9]+)-$').firstMatch(range);
+            start = match == null ? -1 : int.tryParse(match[1]!) ?? -1;
+            if (!resume || start < 0 || start >= length) {
+              request.response.statusCode = 416;
+              return;
+            }
+            request.response.statusCode = HttpStatus.partialContent;
+            request.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              _range(start, length),
+            );
+          }
+          request.response.contentLength = length - start;
           try {
-            await request.response.addStream(file.openRead());
+            await _sendBytes(request.response, file, start);
           } catch (_) {
             /* Receiver disconnected. Headers already sent. */
           }
@@ -475,6 +629,10 @@ class PeerSync extends ChangeNotifier {
 
   Future<void> sync() async {
     if (_busy || _closed || store.config.mode != 'lan') return;
+    final pending = store.cards.where(store.pending).map((c) => c.file).toSet();
+    _prepared.removeWhere((key, _) => !pending.contains(key));
+    _after.removeWhere((key, _) => !pending.contains(key));
+    _attempts.removeWhere((key, _) => !pending.contains(key));
     _busy = true;
     final peers = store.config.peers.toList();
     final ids = peers.map(_peerId).toSet();
@@ -506,7 +664,7 @@ class PeerSync extends ChangeNotifier {
         final old = store.records.where((r) => r.id == card.id).firstOrNull;
         if (old != null && winner(old, card).deleted) continue;
         if (card.size != null) {
-          if (!connection.supportsLarge) missing.add(card.id);
+          if (!connection.accepts(card.size!)) missing.add(card.id);
           continue;
         }
         if (card.file case final name?) {
@@ -575,7 +733,7 @@ class PeerSync extends ChangeNotifier {
                 .where(
                   (r) => r.size == null
                       ? supportsFiles || r.kind != 'file'
-                      : supportsLarge && !store.pending(r),
+                      : connection!.accepts(r.size!) && !store.pending(r),
                 )
                 .map((r) => r.toJson())
                 .toList(),
@@ -588,6 +746,15 @@ class PeerSync extends ChangeNotifier {
         peer,
         PeerConnectionStatus(
           state: PeerConnectionState.synced,
+          reason:
+              store.cards.any(
+                (c) =>
+                    c.size != null &&
+                    !store.pending(c) &&
+                    !connection!.accepts(c.size!),
+              )
+              ? 'Update this peer to receive larger files'
+              : null,
           address: connection.address,
           lastSynced: clock(),
         ),

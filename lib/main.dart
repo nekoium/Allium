@@ -34,6 +34,13 @@ Future<AppController> _open({required bool startHidden}) async {
     await identity.writeAsString(deviceId, flush: true);
   }
   final store = CardStore(Directory(p.join(support.path, 'Allium')), deviceId);
+  if (Platform.isAndroid) {
+    store.space.adjust = (bytes) async =>
+        await native.invokeMethod<bool>('reserveBytes', bytes) == true;
+  } else if (Platform.isWindows) {
+    store.space.available = (directory) =>
+        native.invokeMethod<int>('availableBytes', directory.absolute.path);
+  }
   await store.open();
   return AppController(
     store,
