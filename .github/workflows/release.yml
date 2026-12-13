@@ -108,7 +108,12 @@ jobs:
           version=$(awk '/^version:/ {split($2, v, "+"); print v[1]}' pubspec.yaml)
           test "$RELEASE_TAG" = "v$version"
           if ! gh release view "$RELEASE_TAG" --json tagName > /dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "Allium $version"
+            notes_file="docs/releases/$version/RELEASE-NOTES.md"
+            notes_args=(--generate-notes)
+            if [ -f "$notes_file" ]; then
+              notes_args=(--notes-file "$notes_file")
+            fi
+            gh release create "$RELEASE_TAG" --verify-tag "${notes_args[@]}" --title "Allium $version"
           fi
           existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
           for asset in dist/*; do

@@ -1,10 +1,14 @@
-# Allium 0.2.1
+Allium 0.2.1 lets you send files up to 128 MiB over LAN while smaller items keep arriving.
 
-- **Windows and Android:** Send general files up to 128 MiB over LAN or Tailscale. Above 20 MiB, Allium asks you to confirm the filename and measured size before sending. Cancelling creates no card.
-- **Receiving files:** Watch progress in the inbox while newer notes and small files arrive. Allium checks the size and SHA-256 before enabling file actions. An interrupted download starts over automatically; choose **Cancel** to stop it on this device until you choose **Retry**. Completion does not change the card order or expiry. (#11)
-- **Windows:** The tray menu closes when you click away and shows Ctrl+Alt+Q only when the shortcut is active. (#15)
-- **Android:** The quiet background sync notification stays separate from incoming card notifications. (#16)
+- Update both devices to send larger files. For files over 20 MiB, Allium shows the file name and size and asks you to confirm before sending. Images and files synced through a shared folder still have a 20 MiB limit.
+- Watch the transfer progress in your inbox. You can open a new message or a smaller file while a large file is still arriving. If the connection drops, the transfer starts over when you reconnect. If you cancel it, choose **Retry** to start again.
+- On Android, you can dismiss new arrivals without expanding the minimized background sync notification.
+- On Windows, click outside the tray menu to close it. The menu shows **Ctrl+Alt+Q** when the shortcut is active.
 
-Update both devices for files above 20 MiB. Images and Syncthing folder attachments retain the 20 MiB limit. Older peers can still exchange supported items. Android build 5 updates release-signed installs in place.
+## Download and update
 
-Release maintenance: the packaging workflow now uses Node.js 24 actions, and the Scoop manifest was updated for the published 0.2.0 archive.
+- **Windows x64:** Quit Allium from the tray, extract [Allium-0.2.1-windows-x64.zip](https://github.com/nekoium/Allium/releases/download/v0.2.1/Allium-0.2.1-windows-x64.zip), and run `Allium/allium.exe`. The portable executable is unsigned.
+- **Android 10+:** Install the signed [Allium-0.2.1-android.apk](https://github.com/nekoium/Allium/releases/download/v0.2.1/Allium-0.2.1-android.apk). It updates an existing release install in place.
+- **Scoop:** Quit Allium, then run `scoop update allium`. For a first install, run `scoop bucket add nekoium https://github.com/nekoium/scoop-bucket` and `scoop install nekoium/allium`.
+
+SHA-256 checksum files are attached to both downloads.
