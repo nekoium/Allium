@@ -1,45 +1,110 @@
-# <img src="assets/allium.svg" width="40" height="40" align="top" alt=""> Allium
+# Allium
 
-### A little space between your devices.
+Allium is a **24-hour inbox for Windows and Android**. Drop a PDF on your PC and open it on your phone. Share a link from your phone and pick it up on your PC. No account or hosted server required.
 
-A link to open on your phone, an image to paste on your computer, a note you only need today. Put it in Allium and pick it up on another device.
+[Download for Windows or Android](https://github.com/nekoium/Allium/releases/latest)
 
-Allium is a local-first temporary inbox for Windows and Android. Text, images and files become cards, sync through LAN / Tailscale or a Syncthing folder, and expire after 24 hours. You choose what to send; your system clipboard stays under your control.
+<p align="center">
+  <a href="docs/releases/0.2.0/01-windows-inbox.png"><img src="docs/releases/0.2.0/01-windows-inbox.png" width="330" alt="Windows inbox with Riverwalk-route.pdf and a six-line preview of field notes"></a>
+  <a href="docs/releases/0.2.0/04-android-expanded-and-saved.png"><img src="docs/releases/0.2.0/04-android-expanded-and-saved.png" width="304" alt="Android with the field notes expanded and a download confirmation"></a><br>
+  <sub>Saturday’s walk: the route and notes on Windows, then the saved PDF on Android. Sample cards.</sub>
+</p>
 
-## See it in use
+## Send and find cards
 
-Text, links and images become cards in a compact Plum & Lilac inbox. The same card list is available on Windows and Android.
+**On Windows**, press **Ctrl+Alt+Q** to show or hide the inbox, or click its tray icon. Drop files into the window, choose **Attach**, or use **Paste**. **Ctrl+V** adds a card when Search is unfocused. Allium reads the clipboard only when you paste. Enable **Launch at startup** to start in the tray.
 
-| Windows | Android |
-| --- | --- |
-| ![Allium on Windows with text, link and image cards](docs/images/allium-windows.png) | ![Allium on Android with text, link and image cards](docs/images/allium-android.png) |
+**On Android**, choose **Allium** in the system share sheet or drag a file in from another app that supports cross-app drag. Tap **Share** on a file card to pass it on, or **Download** to keep a separate copy.
+
+<p align="center">
+  <a href="assets/readme/chooser.png"><img src="assets/readme/chooser.png" width="320" alt="Allium listed in the Android Share chooser"></a>
+  <a href="assets/readme/received.png"><img src="assets/readme/received.png" width="320" alt="The shared Riverwalk link in Allium"></a><br>
+  <sub>Choose Allium to add a link to the inbox.</sub>
+</p>
+
+### Find a card or change when it expires
+
+**Search** filters card text, URLs and filenames as you type. Here, `riverwalk` finds the meeting point and the link. Tap **Share** on the note to send directions to another app.
+
+<p align="center">
+  <a href="assets/readme/search.png"><img src="assets/readme/search.png" width="320" alt="Search results for riverwalk: a note and a URL"></a>
+  <a href="assets/readme/sheet.png"><img src="assets/readme/sheet.png" width="320" alt="Outgoing Android share sheet with the meeting point from Allium"></a>
+</p>
+
+Each card expires **24 hours after its timestamp**. Drag a card up to give it a newer timestamp or down to bring expiry forward. Editing a note leaves its timestamp alone.
+
+<p align="center">
+  <a href="assets/readme/before.png"><img src="assets/readme/before.png" width="320" alt="The 23:44 Riverwalk link below the meeting point"></a>
+  <a href="assets/readme/after.png"><img src="assets/readme/after.png" width="320" alt="The link above the meeting point with its new 23:46 timestamp"></a><br>
+  <sub>Moving the link to the top shifts its expiry from 23:44 to 23:46 the next day.</sub>
+</p>
+
+## Send large files without holding up your inbox
+
+Over **LAN or Tailscale**, Allium **0.2.2 or later on both devices** can send ordinary files of multiple GiB with **no fixed Allium file-size limit**. Both devices need enough free storage for a local copy. A saved download needs room for another copy. Above **20 MiB**, check the file name and measured size before choosing **Send**.
+
+<p align="center">
+  <a href="docs/releases/0.2.2/01-android-confirm.png"><img src="docs/releases/0.2.2/01-android-confirm.png" width="268" alt="Android Send large file? dialog showing a 3 GiB video and Cancel and Send buttons"></a>
+  <a href="docs/releases/0.2.2/02-android-transfers.png"><img src="docs/releases/0.2.2/02-android-transfers.png" width="268" alt="Android inbox showing byte progress on a 3 GiB transfer, a Retry button on an interrupted file, and a text card below"></a><br>
+  <sub>Allium 0.2.2 on Android with sample content</sub>
+</p>
+
+- **Resume from verified blocks.** After a disconnect or restart, updated peers reuse the verified part. Allium retries temporary interruptions automatically a limited number of times. If it stops, check the connection or free up space, then select **Retry**. **Cancel** on the receiver discards the partial file.
+- **Keep receiving other cards.** Small cards can arrive while a large file is downloading. The file card shows byte progress and offers Copy, Download, or Share where supported once the whole file is verified.
+- **Know the limits.** Images and files sent via a shared folder remain limited to **20 MiB per item**. Allium 0.2.1 receives files up to 128 MiB, and earlier file-capable versions receive up to 20 MiB. Unsupported files are skipped for those peers. Older peers restart interrupted downloads from the beginning.
 
 ## Get started
 
-**Windows x64 · Android 10+ · MIT licensed**
+**Windows x64** · **Android 10+**
 
-Download the Windows x64 ZIP from the [latest release](https://github.com/nekoium/Allium/releases/latest), extract it, and run `Allium/allium.exe`. Keep the DLLs and `data` folder beside the executable. The package includes the Flutter engine and Microsoft Visual C++ runtime. The executable is unsigned.
-
-Allium stays in the notification area. Press **Ctrl+Alt+Q** to show or hide it, click its tray icon to open it, or right-click for **Exit**. Losing focus or pressing Escape hides the window. Creating a card keeps it open. Launching Allium again silently restores the existing window. Enable **Launch at startup** in Settings to start in the tray when you sign in.
-
-For Android 10 / API 29 or later, download the APK from the [latest release](https://github.com/nekoium/Allium/releases/latest) and allow APK installation from your download app. The APK supports ARMv7, ARM64 and x86_64 and is signed with Allium's dedicated release key. Android background sync is opt-in. If you previously installed a debug-signed development APK, uninstall it first; uninstalling removes its local cards and settings.
-
-Each platform download has a `.sha256` checksum file. Windows remains a portable, unsigned executable.
-
-### Install with Scoop
-
-With [Scoop](https://scoop.sh) installed:
+- **Scoop on Windows.** Run the commands below. To update, exit Allium from the tray and run `scoop update allium`.
+- **Portable ZIP on Windows.** Extract the Windows x64 ZIP and run `Allium/allium.exe`. Keep its DLLs and `data` folder alongside it. The executable is unsigned. [Download ZIP](https://github.com/nekoium/Allium/releases/latest)
+- **Signed APK on Android.** Install the APK and allow your download app to install it if prompted. Replacing a debug-signed install requires uninstalling it first, which removes its local cards and settings. [Download APK](https://github.com/nekoium/Allium/releases/latest)
 
 ```powershell
-scoop bucket add nekoium https://github.com/nekoium/scoop-bucket
+scoop bucket add nekoium `
+  https://github.com/nekoium/scoop-bucket
 scoop install nekoium/allium
 ```
 
-It adds a Start menu shortcut and an `allium` command. Quit Allium from its tray menu before updating with `scoop update allium`. Updates and uninstalling keep application-support data outside the installation folder.
+ZIP and APK downloads have SHA-256 checksum files. [Release downloads and notes](https://github.com/nekoium/Allium/releases/latest)
 
-### Build from source
+### Pair once, then send a card
 
-Use Flutter 3.50.1 / Dart 3.14, and Visual Studio with **Desktop development with C++** and a Windows SDK. From this repository on Windows:
+1. On Windows, press **Ctrl+Alt+Q** or click the tray icon to open the inbox. In **Settings** on both devices, choose **LAN / Tailscale**.
+2. In **Nearby**, select **Pair** next to your device. Compare the six-digit codes on both screens, then choose **Allow** on the receiver. Nearby uses local broadcasts. If discovery cannot find your device, use **Show QR** on that device and scan it with Allium on Android. QR pairing still needs a reachable network path.
+3. Drop a file into the Windows inbox. Open Allium on Android and tap **Download** on its card.
+
+Windows can keep syncing in the tray. Android separates dismissible **Notifications** for new cards from the quiet foreground service for **Background sync**. Control them separately in Settings. Android permissions, battery restrictions and service time limits can interrupt delivery.
+
+<p align="center">
+  <a href="assets/readme/arrival.png"><img src="assets/readme/arrival.png" width="320" alt="Android shows the Riverwalk note and a separate silent Ready in background notification"></a>
+  <a href="assets/readme/background.png"><img src="assets/readme/background.png" width="320" alt="Ready in background remains after dismissing the note"></a><br>
+  <sub>Swipe away the arrival notification without dismissing the background service notification.</sub>
+</p>
+
+<p align="center">
+  <a href="assets/readme/nearby.png"><img src="assets/readme/nearby.png" width="325" alt="Android Settings with separate notification and background switches, LAN / Tailscale, Nearby and QR controls"></a>
+  <a href="assets/readme/folder.png"><img src="assets/readme/folder.png" width="325" alt="Syncthing selected with a folder picker awaiting a selection"></a>
+</p>
+
+**Prefer folder sync?** Choose a dedicated folder on each device and sync the folders with a separately installed Syncthing. On Android, grant access with the system folder picker. Cards created offline stay available locally and can sync when the configured peer or folder is available again, while the card is still live.
+
+## What stays on your devices
+
+- **Expiry.** Retrying or cancelling a transfer does not extend the 24 hours. Expiry cleans up Allium’s copy. Downloads, backups, and shared-folder history can retain content.
+- **Local storage.** The app stores cards, attachments, and settings in the platform’s app data area without app-level encryption at rest. Access depends on OS protections. A synced folder has its own access rules and contains card content and configuration, including pairing keys. Use a folder dedicated to peers you trust.
+- **Network boundary.** In LAN / Tailscale mode, each device runs its own sync listener. Pairing controls peer access. LAN HTTP is plaintext, so use it on a trusted network and keep the listener off the public internet. Tailscale encrypts traffic between devices on its network.
+
+## Documentation
+
+- [Product and interaction design](docs/DESIGN.md) · [Interactive UI prototype](docs/ui-preview.html) · [Windows composer](docs/WINDOWS-COMPOSER.md)
+- [Architecture and storage](docs/ARCHITECTURE.md) · [Implementation plan](docs/IMPLEMENTATION-PLAN.md) · [Validation results](docs/VALIDATION.md) · [Icon design](docs/ICON-DESIGN.md)
+
+<details>
+<summary>Build from source and package</summary>
+
+Use Flutter 3.50.1 and Dart 3.14. On Windows, install Visual Studio with **Desktop development with C++** and a Windows SDK.
 
 ```powershell
 flutter pub get
@@ -49,63 +114,12 @@ flutter build windows --release --no-pub
 .\build\windows\x64\runner\Release\allium.exe
 ```
 
-If plugin symlinks are unavailable, run `tools/Bootstrap.ps1 -Flutter <path-to-flutter.bat>` to prepare directory junctions, then use `--no-pub`. To create the complete Windows archive and checksum:
+If plugin symlinks are unavailable, use `tools/Bootstrap.ps1 -Flutter <path-to-flutter.bat>`. Run `tools/Package.ps1` for the Windows archive and checksum. [Packaging tools](tools/README.md)
 
-```powershell
-.\tools\Package.ps1
-```
+Android builds use Java 25 and Android compile SDK 37, with target API 36 and minimum API 29. Run `flutter build apk --debug --no-pub` after `flutter pub get` for a development APK. Release builds require dedicated signing credentials. [Android release signing](docs/ANDROID-RELEASE.md)
 
-Android builds use Android SDK 37, target API 36, minimum API 29, and Java 25 with the pinned Gradle configuration. `flutter build apk --debug --no-pub` creates a development APK. Release builds require the dedicated signing credentials described in [Android release signing](docs/ANDROID-RELEASE.md); they never fall back to the debug key. The first build downloads Gradle and missing SDK components; keep any proxy settings local.
+</details>
 
-## Keep something for later
+[Report a problem or suggest an improvement](https://github.com/nekoium/Allium/issues) · [MIT License](LICENSE)
 
-Paste with **Paste**, select files with **Attach**, or drop files into the inbox (on Android, from apps that support cross-app drag). On Windows, **Ctrl+V** pastes into the inbox while the search field is not focused. On Android, send text, images or files to Allium through the system share menu. Images and shared-folder files are limited to 20 MiB each. Supported images remain image cards; files that cannot be previewed as images can be transferred as files.
-
-LAN / Tailscale has no fixed Allium size limit for ordinary files between updated peers. Above 20 MiB, review the name and measured size before sending. Cancel sends nothing. Allium 0.2.1 can receive up to 128 MiB; earlier file-capable peers can receive up to 20 MiB. Larger files are skipped for those peers without blocking other cards.
-
-Allium keeps a private copy, so allow room for the file on each device and for another copy when downloading. Android stages the file before asking for confirmation. The receiving card shows progress while other cards continue syncing. Copy, Download and Share become available after verification.
-
-Updated peers resume from verified blocks after a disconnect or app restart. Older peers restart at zero. After repeated interruptions, use **Retry**. If storage is full, free space first. **Cancel** on the receiver discards the partial file and stops automatic attempts until **Retry**. Neither action moves the card or resets its 24-hour lifetime.
-
-Windows image paste accepts copied image files and converts formats such as BMP to PNG when needed. Other formats depend on the platform's image decoder.
-
-Typing in **Search** filters the cards. To save those words as a new card, press **Enter** on Windows or click **↵**. **Shift+Enter** adds a newline on Windows; Android's Enter adds a newline and ↵ creates the card. Clear empties the field and removes focus.
-
-Long notes show a six-line preview and a **Show more** control. Click text to edit it in place, a link to open it, or an image to preview it. **Copy** copies text or, on Windows, an image or file. Paste a copied file into File Explorer before its card expires. **Download** saves file cards and Android image cards to Downloads and shows the saved location. **Share** on Android opens the system share sheet. **Delete** removes the card immediately.
-
-Cards are newest first. Editing keeps the original expiry time. Dragging a card changes its timestamp to fit the new position, moving its expiry earlier or later. Cards normally disappear 24 hours after their timestamp.
-
-## Connect your devices
-
-Open Settings and choose a sync mode on each device.
-
-For **LAN / Tailscale**, open **Nearby** on the device initiating pairing and click **Pair** beside the other device. Compare the six-digit codes on both devices, then click **Allow** on the receiver; both peers are saved automatically. The receiver can stay on its main screen or hidden in the Windows tray. Incoming requests appear above the main content; a hidden peer also receives a notification that opens the confirmation. Android can scan the other device's **Show QR** code as an alternative. HTTP prefers port **9527** and advertises an available fallback if needed; discovery uses UDP **9528**. Allow Allium through Windows Firewall on the network you intend to use. Nearby discovery uses local broadcasts, so routed Tailscale peers may need QR pairing instead.
-
-LAN HTTP is unencrypted and should be used only on trusted networks. Tailscale provides encrypted transport between devices across networks. Pairing keys grant access to cards and images; share them only with your own peers and keep the server off the public internet.
-
-For **Syncthing**, choose a dedicated folder on each device and configure Syncthing separately to sync those folders. Allium exchanges `cards`, `images`, `files`, and device-keyed `config.json` with that folder; the configuration contains pairing keys and peer addresses. On Android, grant access through the system folder picker. Syncthing is a separate application and is not bundled.
-
-Offline cards remain local and sync when devices reconnect. Windows continues responding while hidden in the tray. Android remains discoverable on any foreground screen. **Background sync** in Android Settings keeps the existing process available through a quiet foreground service; it turns on after setting up a peer or shared folder unless you have explicitly chosen a value. You can turn it off at any time. Android background restrictions, Doze, process termination and foreground-service time limits still apply, so continuous delivery is not guaranteed. Notifications for newly received cards are on by default and can be disabled in Settings. They combine rapid arrivals and include a short text/link preview or an image label; Android can include an image thumbnail and uses a generic lockscreen preview. Pairing requests use separate notifications and still require code confirmation.
-
-## Data and privacy
-
-Allium has no hosted account or cloud service. It stores JSON records and attachment bytes in the platform application-support directory and sends them only through your configured peers or shared folder. Settings include pairing keys and peer addresses. Deleting a card leaves a small content-free tombstone until the card's original 24-hour lifetime ends, so stale offline devices cannot restore it. After 24 hours the card file or tombstone is deleted from disk and from the shared folder; expired records received from other devices are ignored. Unreferenced images and files are cleaned up after a short grace period.
-
-The 24-hour lifetime is application cleanup, not secure erasure. Backups, filesystem recovery, shared-folder history, and offline copies can retain content. Check cards, settings, screenshots and logs for private information before sharing them in an issue.
-
-## Documentation
-
-- [Product and interaction design](docs/DESIGN.md)
-- [Interactive UI prototype](docs/ui-preview.html)
-- [Architecture and storage format](docs/ARCHITECTURE.md)
-- [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
-- [Validation results and remaining platform checks](docs/VALIDATION.md)
-- [Icon source and assets](docs/ICON-DESIGN.md)
-
-## Feedback
-
-[Report a problem or suggest an improvement](https://github.com/nekoium/Allium/issues).
-
-## License
-
-Allium is available under the [MIT License](LICENSE). The Windows package includes dependency notices in `THIRD_PARTY_NOTICES.txt` and the Microsoft runtime license in `VC_REDIST_LICENSE.txt`.
+The Windows package includes dependency notices and the Microsoft runtime license.
