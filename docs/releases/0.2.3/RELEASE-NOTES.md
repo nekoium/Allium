@@ -1,13 +1,34 @@
-Allium 0.2.3 makes it easier to see which file is arriving, what stopped a transfer, and where to find a saved copy.
+Allium 0.2.3 makes large transfers easier to follow and saved files easier to find.
 
-- Check the full name and size before sending a large file. While it arrives, the inbox shows progress in a single unit. If automatic retries run out, choose **Retry**. **Cancel** keeps the card; after you discard the partial download, **Restart** begins again.
-- Expand a long note with the arrow beside its time. A soft fade at the bottom shows when there is more to read.
-- After saving, choose **Open folder** on Windows or **Open** on Android. Long filenames keep their extensions visible.
-- In Settings, expand a device to see its address and last sync. When Windows blocks startup or Android restricts notifications or background sync, **Open settings** takes you to the system controls.
+## Windows
 
-<img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/01-windows-transfers.png" alt="Windows inbox with a 3 GiB video arriving and a Retry action on a disconnected transfer" width="350"> <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/02-windows-saved.png" alt="Windows inbox with a shortened filename, a collapsed note and the Open folder action after saving" width="350">
+**Track a transfer.** Read `1.88 / 3 GiB` instead of counting bytes. If the connection drops and automatic retries run out, choose **Retry** on the affected file.
 
-<img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/03-android-confirm.png" alt="Android confirmation showing a 3 GiB video with Cancel and Send" width="300"> <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/04-android-discard.png" alt="Android inbox asking whether to discard progress or keep the transfer" width="300">
+| Before v0.2.2 | After v0.2.3 |
+| :---: | :---: |
+| <img src="before-windows-transfers.png" width="350" alt="Windows transfer progress in bytes and an interrupted ZIP download"> | <img src="01-windows-transfers.png" width="350" alt="Windows progress in GiB and a Connection lost message beside the failed download"> |
+
+**Find a saved file.** Long filenames keep their extensions visible. Choose **Open folder** after saving to go straight to the download.
+
+| Before v0.2.2 | After v0.2.3 |
+| :---: | :---: |
+| <img src="before-windows-saved.png" width="350" alt="Windows inbox after saving the Riverwalk route document in v0.2.2"> | <img src="02-windows-saved.png" width="350" alt="Windows inbox showing the .pdf extension and Open folder after saving"> |
+
+## Android
+
+**Check before sending.** The confirmation shows the filename and a single size, so you can see at a glance that the video is 3 GiB.
+
+| Before v0.2.2 | After v0.2.3 |
+| :---: | :---: |
+| <img src="before-android-confirm.png" width="300" alt="Android send confirmation with the video size in MiB and bytes"> | <img src="03-android-confirm.png" width="300" alt="Android send confirmation for Mountain trail.mp4 showing 3 GiB"> |
+
+**Spot a stalled download.** A short message tells you which transfer lost its connection. For a download still in progress, tap **Cancel** to choose between **Keep transfer** and **Discard**. Discarding keeps the card so you can **Restart** later.
+
+| Before v0.2.2 | After v0.2.3 |
+| :---: | :---: |
+| <img src="before-android-transfers.png" width="300" alt="Android transfer showing byte counts and an interrupted ZIP download"> | <img src="05-android-transfers.png" width="300" alt="Android transfer showing progress in GiB and Connection lost under the ZIP filename"> |
+
+After saving on Android, tap **Open** to view the file. On both platforms, a fade marks longer notes; use the arrow beside the time to expand them. Expand a device in Settings to see its address and last sync. If Windows blocks startup or Android restricts notifications or background sync, **Open settings** takes you to the system controls.
 
 *Captured in the Windows and Android clients with sample content and simulated transfer states.*
 
