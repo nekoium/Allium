@@ -2,7 +2,6 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -47,6 +46,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Restore Gradle dependencies
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: android-gradle-v1-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: android-gradle-v1-
       - name: Set up Flutter and Android SDK
         run: |
           git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
@@ -85,6 +93,15 @@ jobs:
           name: android-release
           path: dist/Allium-*-android.apk*
           if-no-files-found: error
+      # Tags can restore default-branch caches, but cannot share their own with other tags.
+      - name: Seed Gradle dependencies for future tags
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
