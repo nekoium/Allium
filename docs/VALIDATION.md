@@ -2,6 +2,15 @@
 
 The v1 development checks below were completed on 2026-12-01. Build success does not imply that all device interactions have been manually accepted.
 
+## Release screenshot checks
+
+Apply the [screenshot requirements](DESIGN.md#release-screenshots) manually before tagging. A successful hosted run does not verify the comparison, render scale or PNG dimensions.
+
+1. Check the revisions. On `nekoium/allium-ui-v2`, `.github/workflows/ui25.yml` prepares `.tmp/client.dart` and `.tmp/previous.dart` from `tools/ui25/client.dart.in`. The latter imports archived Dart sources from a fixed commit, not necessarily the previous release. Confirm the baseline and candidate match the intended versions before using `tools/ui25/windows.ps1` evidence.
+2. Configure the hosted capture source **before** generating both entrypoints. In `shot()`, `render.toImage(pixelRatio:android?2:1)` currently renders Windows at 1×. For release captures, change that call in the hosted template to `render.toImage(pixelRatio: 2)` for 380 × 548, or use `pixelRatio: 3` on Windows for 340 × 400 (1020 × 1200; 2× gives only 680 pixels wide). There is no scale flag. Windows display DPI and the filename's second number (text scale) do not set this ratio.
+3. For each scene in `evidence/baseline/` and `evidence/current/`, record the configured ratio and the actual logical `render.size` from the matching `results.txt` entry. Read the original PNG's physical width and height from its IHDR, for example with `magick identify -format "%wx%h" file.png` where ImageMagick is available. Divide each pixel dimension by its logical counterpart. Both ratios must match the configured render scale and be at least 2×; width must also be at least 760 pixels. For the README, verify 760 × 1096 against 380 × 548.
+4. Reject missing, unverifiable, mismatched or undersized evidence. Correct the capture setup and recapture from the client, never by resizing a PNG. Review the labeled pairs, benefit, privacy and image links in the Release Notes.
+
 ## Windows Share decision (issue #1)
 
 Windows Share was evaluated from the API and Flutter plugin documentation, not by opening a share sheet on this host. Microsoft exposes [`IDataTransferManagerInterop::ShowShareUIForWindow`](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-idatatransfermanagerinterop-showshareuiforwindow) for a window handle. [`share_plus`](https://pub.dev/packages/share_plus) supports system sharing on modern Windows, uses a `mailto:` fallback on older versions, and has an [upstream report of the PDF share sheet not opening on some systems](https://github.com/fluttercommunity/plus_plugins/issues/3826). The installed share targets depend on the machine and the payload, whereas Copy works with Explorer and ordinary paste destinations and Download leaves a usable file regardless of installed share targets. The additional per-card command and share-window focus handling are not justified for Allium's compact hide-on-blur Windows window. Windows keeps Copy/Download; Android uses the native chooser.

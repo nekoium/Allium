@@ -83,6 +83,12 @@ Use Roboto 15/23 for body copy, 12/18 for timestamps and transfer detail, 19 for
 
 Record build and device details. Label fixture scenarios separately from actual network, storage and OS tests. Use clean isolated profiles. Review release images for private data and verify tag-pinned image URLs before publication.
 
+### Release screenshots
+
+When an existing UI or interaction changes, include a visibly labeled **Before** (previous release) / **After** (candidate) screenshot pair in the Release Notes for each affected platform. Show the same task at the same step with matching sample data, theme, logical viewport, text scale and framing. Add a sentence explaining what users can now do more easily or safely.
+
+Every desktop screenshot, including each half of a comparison, must be rendered natively at **at least 2×** and be **at least 760 physical pixels wide**. For the README, capture 380 × 548 logical pixels at 2× for a 760 × 1096 PNG. Never use 1× captures or upscale an image. [Verify the original PNGs and render scale](VALIDATION.md#release-screenshot-checks) before acceptance.
+
 ## Shared data decisions
 
 Local JSON and original attachment bytes are the common storage format. Settings include sync mode, multiple peers, notification preferences, and device-specific configuration. Offline creation, editing, and storage continue while peers sleep or disconnect.

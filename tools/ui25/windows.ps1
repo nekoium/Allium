@@ -44,6 +44,9 @@ public static string ReadLabel(int pid) {
   } finally { PostMessage(window, 0x1f, IntPtr.Zero, IntPtr.Zero); }
 }
 "@
+# Windows defaults to 1x. Before accepting either variant, verify the template
+# ratio and raw PNG dimensions against results.txt (docs/VALIDATION.md).
+# The checks below do not enforce the 2x and 760-pixel minimums.
 function Capture($variant, $target, $baseline) {
   & $flutter build windows --debug --no-pub "--dart-define=BASELINE=$baseline" -t ".tmp/$target.dart"
   if ($LASTEXITCODE) {throw "Build failed: $target"}
