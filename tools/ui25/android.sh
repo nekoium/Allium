@@ -74,8 +74,18 @@ adb exec-out screencap -p > evidence/native-inbox.png
 adb shell input tap 1005 140
 sleep 2
 adb exec-out screencap -p > evidence/native-settings.png
+adb shell uiautomator dump /sdcard/settings.xml
+adb pull /sdcard/settings.xml evidence/native-settings.xml
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 adb exec-out screencap -p > evidence/native-back.png
+adb shell uiautomator dump /sdcard/inbox.xml
+adb pull /sdcard/inbox.xml evidence/native-inbox.xml
+grep -q "Open settings" evidence/native-settings.xml
+grep -q "Paste" evidence/native-inbox.xml
+grep -q "Attach" evidence/native-inbox.xml
+grep -q "Settings" evidence/native-inbox.xml
 grep -q DONE evidence/current/results.txt
+grep -q "Android Open invoked via snackbar" evidence/current/results.txt
+grep -q "android.intent.action.VIEW dat=content://media/external/downloads/" evidence/open-activity.txt
 if grep -E "ERROR|inbox: false" evidence/current/results.txt; then exit 1; fi

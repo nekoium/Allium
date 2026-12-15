@@ -148,13 +148,14 @@ Future<void> main() async {
             if (size == null || size.shortestSide < target) log("TARGET_ERROR $label");
           }
           if (!android) {
-            final cancel = find((w)=>w is TextButton && w.child is Text && (w.child as Text).data=="Cancel");
-            final focus = find((w)=>w is Focus && w.focusNode!=null && w.focusNode!.canRequestFocus && w.focusNode!.context?.findAncestorWidgetOfExactType<TextButton>() == cancel?.widget);
-            if (focus != null && cancel!=null) {
-              (focus.widget as Focus).focusNode!.requestFocus();
-              await shot("focus");
-              log("$prefix Cancel focused: ${(focus.widget as Focus).focusNode!.hasFocus}");
-            }
+            final cancel = find((w)=>w is Text && w.data=="Cancel")!;
+            final focus = Focus.of(cancel);
+            focus.requestFocus();
+            await shot("focus");
+            log("$prefix Cancel focused: ${focus.hasPrimaryFocus}");
+            if (!focus.hasPrimaryFocus) log("FOCUS_ERROR $prefix");
+            focus.unfocus();
+            await wait();
           }
           press("Cancel");
           await shot("discard");
@@ -240,12 +241,16 @@ Future<void> main() async {
     if (!baseline && android) {
       final sample = File("${root.path}/Field-notes.txt");
       await sample.writeAsString("Meet at the north gate at nine.");
-      final card = await store.addAttachment(sample);
-      final uri = await app.platform.download(card);
+      await store.addAttachment(sample);
+      runApp(MaterialApp(theme:alliumTheme(),home:RepaintBoundary(key:boundary,child:InboxPage(controller:app))));
+      await wait(650);
+      press("Download");
+      await wait(1200);
       try {
-        await native.invokeMethod<void>("openDownload", uri);
+        final action = find((w)=>w is SnackBarAction && w.label=="Open")!.widget as SnackBarAction;
+        action.onPressed();
         await wait(1500);
-        log("Android Open dispatched");
+        log("Android Open invoked via snackbar");
       } catch (e) { log("OPEN_ERROR $e"); }
     }
     await app.close();

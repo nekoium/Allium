@@ -7,7 +7,9 @@ Allium 0.2.3 makes it easier to see which file is arriving, what stopped a trans
 
 <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/01-windows-transfers.png" alt="Windows inbox with a 3 GiB video arriving and a Retry action on a disconnected transfer" width="350"> <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/02-windows-saved.png" alt="Windows inbox with a shortened filename, a collapsed note and the Open folder action after saving" width="350">
 
-*Captured in the Windows client with sample content and simulated transfer states.*
+<img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/03-android-confirm.png" alt="Android confirmation showing a 3 GiB video with Cancel and Send" width="300"> <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/04-android-discard.png" alt="Android inbox asking whether to discard progress or keep the transfer" width="300">
+
+*Captured in the Windows and Android clients with sample content and simulated transfer states.*
 
 ## Download and update
 
