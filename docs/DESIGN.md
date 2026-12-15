@@ -8,7 +8,7 @@ This document defines the product requirements, interactions, visual language, a
 
 - **Platforms:** Windows and Android.
 - **Sync:** Syncthing and LAN / Tailscale. Settings and pending content remain local, so cards can be created and edited offline and synced after reconnecting.
-- **Content:** text, including links, images, and files. Attach accepts multiple files. Attachments share the existing 20 MiB per-item limit.
+- **Content:** text, including links, images, and files. Attach accepts multiple files. Images and shared-folder files are limited to 20 MiB each. Ordinary LAN / Tailscale files have no fixed cap with 0.2.2+ on both devices. Confirm above 20 MiB. Respect storage and older receivers (128 MiB for 0.2.1; 20 MiB for earlier file-capable versions).
 - **Presentation and retention:** a lightweight Material 3 card stream with immediate search filtering. The search field also creates quick notes. Cards expire after 24 hours by default.
 - **Outside the first version:** hosted cloud accounts, a separate web application, and automatic background replacement of the system clipboard.
 
@@ -30,7 +30,13 @@ Creating or pasting a card keeps the window open so the user can inspect it, add
 
 Clicking a link opens it in the default browser. Clicking the remaining area of a text card starts borderless editing in place, preserving the card's dimensions and layout when entering edit mode. Clicking an image opens a larger preview.
 
-Notes longer than six rendered lines show **Show more**. Text cards use **Copy** on both platforms. Windows image cards use Copy, while Android image cards use **Download**. File cards download to the system Downloads folder; Windows file cards also copy to the Explorer clipboard. A transient message shows the saved location. Android cards add **Share** next to Copy or Download. **Delete** removes a single card immediately.
+Only notes exceeding six rendered lines get a white bottom fade and a timestamp-row chevron with **Show more** / **Show less** labels. Remove the fade on expansion and hide both controls while editing without changing card height. Preserve links and the drag target.
+
+Text uses **Copy**. Windows images use Copy; Android images use **Download**. File cards retain the extension when shortened in the middle and expose the full name. On Windows only Copy is primary; Download is secondary. Android adds **Share**. After a successful download anchor **Saved to Downloads** at the bottom with **Open folder** (Windows) or **Open** (Android). Never show a filesystem path or exception in feedback.
+
+Keep the filename above one muted status. A 3 dp Plum track and a shared unit (`1.88 / 3 GiB`) are for active progress only. Waiting, automatic retry, verification, cancellation and short failure reasons have no track. Offer **Retry** after automatic retries stop, **Restart** after cancellation, and Copy, Download or Share only after verification. Separate Cancel / Retry from Delete by 12 dp, never a vertical line. Cancel preserves the card; Delete removes it. Before losing progress ask **Discard progress?** with **Discard** and primary **Keep transfer**. Confirm large sends on white, radius 16, padding 20, heading 18–21, icon, full wrapping name, one size, Cancel and Send.
+
+Keep upgrade advice visible independently of expandable peer address, port and last sync. Show effective startup, notification and background restrictions inline with an off switch and **Open settings**. Refresh on return. Advertise the Windows shortcut only in the native tray menu and only on successful registration.
 
 ### Ordering and expiry
 
@@ -63,6 +69,19 @@ The interface uses the Allium mark and standard Material Icons. Keep labels brie
 The header contains the Allium icon/name and Settings, with extra top spacing on Windows. A capsule-shaped, multiline Search field sits below it. Card footers place a minimal timestamp on the left and Copy/Download and Delete on the right.
 
 [ui-preview.html](ui-preview.html) contains the interaction prototype, color tokens, type scale, card layouts, and multi-peer Settings layout. [ICON-DESIGN.md](ICON-DESIGN.md) documents the icon geometry and assets. The preview uses fictional sample content and reserved example addresses.
+
+## Screenshot acceptance
+
+Use Roboto 15/23 for body copy, 12/18 for timestamps and transfer detail, 19 for action icons, 16 outer padding, 12 between cards, 8 between contents, and radius 26 for Search. Respect system text scaling. Use the palette above and one primary action per group. Compare each state against a same-size client capture on the previous version, at both 100% and 200% text. Inspect images for wrapping, clipping, focus and overlap; exercise behavior separately.
+
+| Client | Required checks |
+| --- | --- |
+| Windows 340 × 400 and 380 × 548 | Targets at least 40, visible keyboard focus, blocked startup and return, tray registration and conflict, Escape, save then open folder. |
+| Android 320 and 360 dp wide | Touch targets at least 48 dp, Back returns to inbox, notification denial independent of background restriction, settings return, save then open. |
+| Both | Long paths and filenames, extension and full name, six vs seven rendered lines, expand, collapse, edit and blur, accessible action names, keyboard or screen reader navigation. |
+| Transfers | Wait, active, disconnect and auto-retry, exhausted retries, low space, Cancel versus Delete, keep versus discard, restart, verify, complete, large confirmation and bottom feedback. No empty tracks or false success. |
+
+Record build and device details. Label fixture scenarios separately from actual network, storage and OS tests. Use clean isolated profiles. Review release images for private data and verify tag-pinned image URLs before publication.
 
 ## Shared data decisions
 

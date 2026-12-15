@@ -17,7 +17,11 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
+  Map<String, bool>? system;
+  StreamSubscription<String>? changes;
+  int revision = 0;
   bool showQr = false, changingStartup = false;
   String? scanned;
   ({bool enabled, bool blocked})? startup;
@@ -26,12 +30,61 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    changes = app.platform.events.stream
+        .where((event) => event == 'systemChanged')
+        .listen((_) => _refresh());
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(changes?.cancel());
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  void _refresh() {
     if (app.platform.isWindows) unawaited(app.run(_readStartup));
+    if (app.platform.isAndroid) unawaited(app.run(_readAndroid));
+  }
+
+  Future<void> _readAndroid() async {
+    final request = ++revision;
+    final value = await app.platform.systemState();
+    if (mounted && request == revision) setState(() => system = value);
+  }
+
+  Widget _blocked(String message, String section) => Padding(
+    padding: const EdgeInsets.only(left: 4),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(message, style: const TextStyle(color: secondary, fontSize: 13)),
+        TextButton(
+          onPressed: () => app.run(() => app.platform.openSettings(section)),
+          child: const Text('Open settings'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _background(bool value) async {
+    setState(() => app.store.config.chooseBackgroundSync(value));
+    await app.store.saveConfig();
+    await app.platform.updateBackgroundSync();
+    if (mounted) await _readAndroid();
   }
 
   Future<void> _readStartup() async {
+    final request = ++revision;
     final value = await app.platform.startup();
-    if (mounted) setState(() => startup = value);
+    if (mounted && request == revision) setState(() => startup = value);
   }
 
   Future<void> _setStartup(bool enabled) async {
@@ -66,7 +119,7 @@ class _SettingsPageState extends State<SettingsPage> {
         Text(
           text,
           style: const TextStyle(
-            fontSize: 12,
+            fontSize: 13,
             fontWeight: FontWeight.w500,
             color: plum,
           ),
@@ -84,15 +137,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        name,
-        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-      ),
-      const SizedBox(height: 3),
-      Text(addresses, style: const TextStyle(fontSize: 13, color: secondary)),
-      if (status != null) ...[
+      if (status != null)
+        PeerStatusIndicator(status: status, name: name, addresses: addresses)
+      else ...[
+        Text(
+          name,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+        ),
         const SizedBox(height: 3),
-        PeerStatusIndicator(status: status),
+        Text(addresses, style: const TextStyle(fontSize: 13, color: secondary)),
       ],
     ],
   );
@@ -130,6 +183,12 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final config = app.store.config;
+    final denied = app.platform.isAndroid && system?['notifications'] == false;
+    final restricted = system?['restricted'] == true;
+    final stopped =
+        config.hasActiveSync &&
+        config.backgroundSync &&
+        system?['running'] == false;
     final pairing = app.pairing;
     final self = pairing.self;
     final pending = pairing.pending;
@@ -147,20 +206,27 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             Switch(
-              value: config.notifications,
-              onChanged: (value) {
-                config.notifications = value;
-                unawaited(
-                  app.run(() async {
-                    await app.store.saveConfig();
-                    if (value) await app.platform.requestNotifications();
-                  }),
-                );
-              },
+              value:
+                  config.notifications &&
+                  !denied &&
+                  (!app.platform.isAndroid || system != null),
+              onChanged: denied || (app.platform.isAndroid && system == null)
+                  ? null
+                  : (value) {
+                      config.notifications = value;
+                      unawaited(
+                        app.run(() async {
+                          await app.store.saveConfig();
+                          if (value) await app.platform.requestNotifications();
+                        }),
+                      );
+                    },
             ),
           ],
         ),
-        if (Platform.isAndroid)
+        if (denied)
+          _blocked('Notifications disabled by Android', 'notifications'),
+        if (app.platform.isAndroid) ...[
           Row(
             children: [
               const Expanded(
@@ -170,15 +236,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               Switch(
-                value: config.backgroundSync,
-                onChanged: (value) {
-                  setState(() => config.chooseBackgroundSync(value));
-                  unawaited(app.run(app.store.saveConfig));
-                },
+                value:
+                    config.backgroundSync &&
+                    system != null &&
+                    !restricted &&
+                    !stopped,
+                onChanged: system == null || restricted || stopped
+                    ? null
+                    : (value) => app.run(() => _background(value)),
               ),
             ],
           ),
-        if (app.platform.isWindows)
+          if (restricted || stopped)
+            _blocked(
+              restricted ? 'Restricted by Android' : 'Background sync stopped',
+              'background',
+            ),
+        ],
+        if (app.platform.isWindows) ...[
           Row(
             children: [
               const Expanded(
@@ -192,20 +267,28 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'Disabled in Windows Startup apps'
                     : 'Launch at startup',
                 child: Switch(
-                  value: startup?.enabled ?? false,
-                  onChanged: startup == null || changingStartup
+                  value: startup?.enabled == true && !startup!.blocked,
+                  onChanged:
+                      startup == null || startup!.blocked || changingStartup
                       ? null
                       : _setStartup,
                 ),
               ),
             ],
           ),
+          if (startup?.blocked == true)
+            _blocked('Disabled by Windows', 'startup'),
+        ],
         const SizedBox(height: 20),
         _label('Sync'),
         SizedBox(
           width: double.infinity,
           child: SegmentedButton<String>(
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: ButtonStyle(
+              minimumSize: WidgetStatePropertyAll(
+                Size(0, app.platform.isAndroid ? 48 : 40),
+              ),
+            ),
             segments: const [
               ButtonSegment(
                 value: 'lan',
@@ -283,8 +366,8 @@ class _SettingsPageState extends State<SettingsPage> {
             _inline([
               _identity(scannedDevice.name, scannedDevice.displayAddresses),
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
                     onPressed: pairing.busy
@@ -347,7 +430,9 @@ class _SettingsPageState extends State<SettingsPage> {
           for (final peer in config.peers)
             _device(
               peer.displayName,
-              peer.displayAddresses,
+              peer.addresses
+                  .map((address) => Uri.parse(address).authority)
+                  .join(' · '),
               IconButton(
                 tooltip: 'Remove ${peer.displayName}',
                 icon: const Icon(Icons.close, size: 20),
@@ -396,16 +481,29 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-class PeerStatusIndicator extends StatelessWidget {
-  const PeerStatusIndicator({super.key, required this.status});
+class PeerStatusIndicator extends StatefulWidget {
+  const PeerStatusIndicator({
+    super.key,
+    required this.status,
+    required this.name,
+    required this.addresses,
+  });
   final PeerConnectionStatus status;
+  final String name, addresses;
+  @override
+  State<PeerStatusIndicator> createState() => _PeerStatusIndicatorState();
+}
+
+class _PeerStatusIndicatorState extends State<PeerStatusIndicator> {
+  bool expanded = false;
 
   @override
   Widget build(BuildContext context) {
+    final status = widget.status;
     final (label, color) = switch (status.state) {
       PeerConnectionState.waiting => ('Waiting', secondary),
       PeerConnectionState.syncing => ('Syncing', lilac),
-      PeerConnectionState.synced => (status.reason ?? 'Synced', plum),
+      PeerConnectionState.synced => ('Synced', plum),
       PeerConnectionState.offline => ('Offline', secondary),
     };
     final endpoint = status.address == null
@@ -415,39 +513,74 @@ class PeerStatusIndicator extends StatelessWidget {
     final stamp = time == null
         ? null
         : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
-    final text = [
-      label,
-      if (endpoint != null && status.state == PeerConnectionState.synced)
-        endpoint,
-      if (stamp != null && status.state == PeerConnectionState.synced) stamp,
-    ].join(' · ');
-    return Tooltip(
-      message: status.reason ?? text,
-      child: Semantics(
-        label: text,
-        excludeSemantics: true,
-        child: Row(
-          children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                text,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: status.state == PeerConnectionState.syncing
-                      ? secondary
-                      : color,
-                ),
+    final upgrade =
+        status.state == PeerConnectionState.synced && status.reason != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          expanded: expanded,
+          child: InkWell(
+            onTap: () => setState(() => expanded = !expanded),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.name,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 19,
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
-      ),
+        if (upgrade)
+          Text(
+            'Update Allium on ${widget.name} to receive large files.',
+            style: const TextStyle(fontSize: 13, color: secondary),
+          )
+        else
+          Row(
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: status.state == PeerConnectionState.syncing
+                        ? secondary
+                        : color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        if (expanded)
+          Text(
+            [
+              endpoint ?? widget.addresses,
+              if (stamp != null) 'Last sync $stamp',
+            ].join(' · '),
+            style: const TextStyle(fontSize: 12, color: secondary),
+          ),
+      ],
     );
   }
 }

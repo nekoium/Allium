@@ -6,6 +6,7 @@ import 'package:allium/core/store.dart';
 import 'package:allium/platform.dart';
 import 'package:allium/ui/app.dart';
 import 'package:allium/ui/card.dart';
+import 'package:allium/ui/files.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,7 +46,7 @@ void main() {
   });
 
   testWidgets(
-    'large confirmation shows exact size and pending files cannot be used',
+    'large confirmation uses one unit and pending files cannot be used',
     (tester) async {
       final pending = CardRecord(
         id: const Uuid().v4(),
@@ -69,7 +70,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('archive.zip'), findsOneWidget);
-      expect(find.textContaining('20971521 bytes'), findsOneWidget);
+      expect(find.text('20 MiB'), findsOneWidget);
+      expect(find.textContaining('bytes'), findsNothing);
       await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
       await tester.pumpAndSettle();
       expect(await result, isFalse);
@@ -89,11 +91,12 @@ void main() {
     await tester.pumpWidget(AlliumApp(controller: app!));
     final body = find.text(long);
     expect(tester.widget<Text>(body).maxLines, 6);
-    expect(find.text('Show more'), findsOneWidget);
-    await tester.tap(find.text('Show more'));
+    expect(find.byKey(const ValueKey('note-fade')), findsOneWidget);
+    await tester.tap(find.byTooltip('Show more'));
     await tester.pump();
     expect(tester.widget<Text>(body).maxLines, isNull);
-    await tester.tap(find.text('Show less'));
+    expect(find.byKey(const ValueKey('note-fade')), findsNothing);
+    await tester.tap(find.byTooltip('Show less'));
     await tester.pump();
     expect(tester.widget<Text>(body).maxLines, 6);
     if (Platform.isWindows) expect(find.byTooltip('Share'), findsNothing);
@@ -127,46 +130,66 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Show more'), findsOneWidget);
+    expect(find.byTooltip('Show more'), findsOneWidget);
     final preview = tester.getSize(find.text(text));
-    await tester.tap(find.text('Show more'));
+    await tester.tap(find.byTooltip('Show more'));
     await tester.pump();
-    expect(find.text('Show less'), findsOneWidget);
+    expect(find.byTooltip('Show less'), findsOneWidget);
     expect(tester.getSize(find.text(text)).height, greaterThan(preview.height));
   });
 
-  testWidgets(
-    'Android file card shares with its filename and reports actual saved location',
-    (tester) async {
-      final card = await tester.runAsync(() async {
-        final source = File('${directory.path}/example.pdf')
-          ..writeAsStringSync('PDF');
-        return store.addAttachment(source);
-      });
-      final calls = <MethodCall>[];
-      messenger.setMockMethodCallHandler(native, (call) async {
-        calls.add(call);
-        if (call.method == 'download') return 'Download/example (1).pdf';
-        return null;
-      });
-      app = AppController(store, _AndroidServices(store));
-      await tester.pumpWidget(AlliumApp(controller: app!));
-      expect(find.text('example.pdf'), findsOneWidget);
-      expect(find.byTooltip('Copy'), findsNothing);
-      await tester.tap(find.byTooltip('Share'));
-      await tester.pump();
-      expect(calls.single.method, 'share');
-      expect(calls.single.arguments, {
-        'name': 'example.pdf',
-        'path': store.attachmentFile(card!.file!).absolute.path,
-      });
-      await tester.tap(find.byTooltip('Download'));
-      await tester.pumpAndSettle();
-      expect(calls.last.method, 'download');
-      expect(find.text('Saved to Download/example (1).pdf'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('Android shares with its filename and opens the saved URI', (
+    tester,
+  ) async {
+    final card = await tester.runAsync(() async {
+      final source = File('${directory.path}/example.pdf')
+        ..writeAsStringSync('PDF');
+      return store.addAttachment(source);
+    });
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(native, (call) async {
+      calls.add(call);
+      if (call.method == 'download') return 'content://media/downloads/42';
+      return null;
+    });
+    app = AppController(store, _AndroidServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app!));
+    expect(find.text('example.pdf'), findsOneWidget);
+    expect(find.byTooltip('Copy'), findsNothing);
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pump();
+    expect(calls.single.method, 'share');
+    expect(calls.single.arguments, {
+      'name': 'example.pdf',
+      'path': store.attachmentFile(card!.file!).absolute.path,
+    });
+    await tester.tap(find.byTooltip('Download'));
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'download');
+    expect(find.text('Saved to Downloads'), findsOneWidget);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(calls.last.method, 'openDownload');
+    expect(calls.last.arguments, 'content://media/downloads/42');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('single unit progress and safe error messages', () {
+    expect(fileSize(3221225472, 2021654528), '1.88 / 3 GiB');
+    expect(fileSize(20 * 1024 * 1024), '20 MiB');
+    expect(
+      userMessage(const FileSystemException('private', '/private/item')),
+      'Cannot access file',
+    );
+    expect(
+      userMessage(PlatformException(code: 'open', message: 'private')),
+      'Cannot open download',
+    );
+    expect(
+      userMessage(StateError('/private/item')),
+      isNot(contains('private')),
+    );
+  });
 
   test('Android share dispatches plain text and original image', () async {
     final platform = _AndroidServices(store);
@@ -258,16 +281,131 @@ void main() {
     },
   );
 
+  testWidgets('pending actions keep cancellation and deletion separate', (
+    tester,
+  ) async {
+    final card = CardRecord(
+      id: const Uuid().v4(),
+      kind: 'file',
+      timestamp: store.clock(),
+      revision: 1,
+      writer: store.deviceId,
+      file: '${'b' * 64}.bin',
+      name: 'archive.zip',
+      size: 3221225472,
+    );
+    await tester.runAsync(() => store.merge([card]));
+    var cancelled = 0, deleted = 0, retried = 0;
+    Future<void> render({int? progress, bool retrying = false}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: InboxCard(
+              card: card,
+              store: store,
+              index: 0,
+              progress: progress,
+              retrying: retrying,
+              onCancel: () => cancelled++,
+              onDelete: () => deleted++,
+              onRetry: () => retried++,
+              onEdit: (_) async {},
+              onError: (_) {},
+              onCopy: () {},
+              onDownload: () {},
+              onShare: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.byTooltip('Copy'), findsNothing);
+      expect(find.byTooltip('Download'), findsNothing);
+      expect(find.byTooltip('Share'), findsNothing);
+    }
+
+    await render();
+    expect(find.text('Waiting for transfer'), findsOneWidget);
+    await render(retrying: true);
+    expect(find.text('Retrying…'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    await render(progress: card.size);
+    expect(find.text('Verifying…'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await render(progress: 2021654528);
+    expect(find.text('1.88 / 3 GiB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete'));
+    await tester.pump();
+    expect(find.text('Discard progress?'), findsOneWidget);
+    await tester.tap(find.text('Keep transfer'));
+    await tester.pump();
+    expect(deleted, 0);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.tap(find.text('Discard'));
+    await tester.pump();
+    expect((cancelled, deleted), (1, 0));
+    store.failures[card.file!] = 'Not enough space';
+    await render();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.tap(find.text('Retry'));
+    expect(retried, 1);
+    await tester.runAsync(() => store.setCancelled(card.file!, true));
+    await render();
+    await tester.tap(find.text('Restart'));
+    expect(retried, 2);
+    await tester.tap(find.byTooltip('Delete'));
+    expect((cancelled, deleted), (1, 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'Android permission and background restrictions update independently',
+    (tester) async {
+      var notifications = false;
+      var restricted = false;
+      messenger.setMockMethodCallHandler(
+        native,
+        (call) async => {
+          'notifications': notifications,
+          'restricted': restricted,
+          'running': true,
+        },
+      );
+      store.config.chooseBackgroundSync(true);
+      app = AppController(store, _AndroidServices(store));
+      await tester.pumpWidget(AlliumApp(controller: app!));
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
+        [false, true],
+      );
+      expect(find.text('Open settings'), findsOneWidget);
+      notifications = true;
+      restricted = true;
+      app!.platform.events.add('systemChanged');
+      await tester.pumpAndSettle();
+      expect(
+        tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
+        [true, false],
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('Windows startup switch reads and writes the native preference', (
     tester,
   ) async {
     if (!Platform.isWindows) return;
     final calls = <String>[];
     var enabled = false;
+    var blocked = false;
     messenger.setMockMethodCallHandler(native, (call) async {
       calls.add(call.method);
       if (call.method == 'getStartup') {
-        return {'enabled': enabled, 'blocked': false};
+        return {'enabled': enabled, 'blocked': blocked};
       }
       if (call.method == 'setStartup') enabled = call.arguments as bool;
       return null;
@@ -286,6 +424,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(toggle).value, isTrue);
     expect(calls, ['getStartup', 'setStartup', 'getStartup']);
+    blocked = true;
+    app!.platform.onWindowFocus();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch).last).value, isFalse);
+    expect(find.text('Disabled by Windows'), findsOneWidget);
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+    expect(calls.last, 'openSettings');
     await tester.pumpWidget(const SizedBox());
   });
 }
