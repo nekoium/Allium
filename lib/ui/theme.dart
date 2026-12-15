@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 const plum = Color(0xFF543675);
@@ -34,12 +35,18 @@ ThemeData alliumTheme() => ThemeData(
   iconButtonTheme: IconButtonThemeData(
     style: IconButton.styleFrom(
       foregroundColor: secondary,
-      minimumSize: const Size(40, 40),
+      minimumSize: defaultTargetPlatform == TargetPlatform.android
+          ? const Size.square(48)
+          : const Size.square(40),
       padding: const EdgeInsets.all(8),
     ),
   ),
   snackBarTheme: const SnackBarThemeData(
     backgroundColor: aubergine,
+    actionTextColor: Color(0xFFEAE0F7),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(12)),
+    ),
     behavior: SnackBarBehavior.floating,
   ),
 );

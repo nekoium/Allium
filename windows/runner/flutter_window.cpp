@@ -222,6 +222,16 @@ bool FlutterWindow::OnCreate() {
       const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
       if (path && CopyFileDrop(GetHandle(), Wide(*path))) result->Success();
       else result->Error("clipboard", "Cannot copy file to the clipboard");
+    } else if (call.method_name() == "openDownload" || call.method_name() == "openSettings") {
+      const bool folder = call.method_name() == "openDownload";
+      const auto* arg = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      const std::wstring target = folder && arg ? Wide(*arg) : L"ms-settings:startupapps";
+      if (reinterpret_cast<INT_PTR>(ShellExecuteW(GetHandle(), L"open", target.c_str(),
+                                                nullptr, nullptr, SW_SHOWNORMAL)) > 32) {
+        result->Success();
+      } else {
+        result->Error(folder ? "open" : "settings", "Cannot open destination");
+      }
     } else if (call.method_name() == "getStartup") {
       const auto status = RegGetValueW(HKEY_CURRENT_USER, kRunKey, kStartupName,
           RRF_RT_REG_SZ, nullptr, nullptr, nullptr);

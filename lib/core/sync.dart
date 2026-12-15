@@ -175,8 +175,11 @@ class PeerSync extends ChangeNotifier {
   final _attempts = <String, int>{};
   final _after = <String, DateTime>{};
   int? progress(String name) => _progress[name];
+  bool retrying(String name) => _after.containsKey(name);
 
   Future<void> cancel(String name) async {
+    _after.remove(name);
+    _attempts.remove(name);
     _abort[name]?.call();
     _prepared.remove(name);
     await store.setCancelled(name, true);
@@ -267,12 +270,10 @@ class PeerSync extends ChangeNotifier {
               error is FormatException ||
               attempt > 4) {
             store.failures[name] = switch (error) {
-              LowSpace() => error.toString(),
-              FileSystemException() =>
-                'Cannot write file. Check storage and retry.',
-              FormatException() =>
-                'Verification failed. Retry to download again.',
-              _ => 'Transfer interrupted. Check the connection and retry.',
+              LowSpace() => 'Not enough space',
+              FileSystemException() => 'Cannot save file',
+              FormatException() => 'Verification failed',
+              _ => 'Connection lost',
             };
           } else {
             _after[name] = clock().add(Duration(seconds: 1 << attempt));

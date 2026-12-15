@@ -143,9 +143,7 @@ internal class AttachmentFiles(private val activity: MainActivity) {
                 file.inputStream().use { check(it.copyAttachmentTo(output, size, destination) == size) { "File size changed" } }
             }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) == 1)
-            return resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) "${Environment.DIRECTORY_DOWNLOADS}/${it.getString(0)}" else null
-            } ?: Environment.DIRECTORY_DOWNLOADS
+            return uri.toString()
         } catch (error: Throwable) {
             resolver.delete(uri, null, null)
             throw error

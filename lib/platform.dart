@@ -51,7 +51,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
-      if (call.method == 'activated') {
+      if (call.method == 'backgroundChanged') {
+        events.add('systemChanged');
+      } else if (call.method == 'activated') {
         _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
         if (Platform.isWindows) await show();
         events.add(call.arguments as String? ?? 'open');
@@ -392,6 +394,17 @@ class PlatformServices with WindowListener, TrayListener {
     return (enabled: state['enabled']!, blocked: state['blocked']!);
   }
 
+  Future<void> openDownload(String destination) => native.invokeMethod<void>(
+    'openDownload',
+    isWindows ? p.dirname(destination) : destination,
+  );
+
+  Future<void> openSettings(String section) =>
+      native.invokeMethod<void>('openSettings', section);
+
+  Future<Map<String, bool>> systemState() async =>
+      (await native.invokeMapMethod<String, bool>('systemState'))!;
+
   Future<void> setStartup(bool enabled) =>
       native.invokeMethod<void>('setStartup', enabled);
 
@@ -423,6 +436,11 @@ class PlatformServices with WindowListener, TrayListener {
     } else {
       await show();
     }
+  }
+
+  @override
+  void onWindowFocus() {
+    if (!events.isClosed) events.add('systemChanged');
   }
 
   @override

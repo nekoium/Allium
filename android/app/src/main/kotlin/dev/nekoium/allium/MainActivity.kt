@@ -1,6 +1,8 @@
 package dev.nekoium.allium
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.provider.Settings
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -126,7 +128,33 @@ class MainActivity : FlutterActivity() {
         FlutterEngineCache.getInstance().put("allium", flutterEngine)
         filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
         filesChannel!!.setMethodCallHandler { call, result ->
-                if (call.method == "backgroundSync") {
+                if (call.method == "systemState") {
+                    val manager = getSystemService(NotificationManager::class.java)
+                    result.success(mapOf(
+                        "notifications" to (manager.areNotificationsEnabled() &&
+                            manager.getNotificationChannel("cards")?.importance != NotificationManager.IMPORTANCE_NONE),
+                        "restricted" to getSystemService(ActivityManager::class.java).isBackgroundRestricted,
+                        "running" to BackgroundSyncService.running
+                    ))
+                } else if (call.method == "openSettings" || call.method == "openDownload") {
+                    val download = call.method == "openDownload"
+                    try {
+                        val intent = when {
+                            download -> Intent(Intent.ACTION_VIEW).apply {
+                                val uri = Uri.parse(call.arguments as String)
+                                setDataAndType(uri, contentResolver.getType(uri) ?: "application/octet-stream")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            call.arguments == "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error(if (download) "open" else "settings", null, null)
+                    }
+                } else if (call.method == "backgroundSync") {
                     val enabled = call.arguments == true
                     val service = Intent(this, BackgroundSyncService::class.java)
                     if (!enabled) {

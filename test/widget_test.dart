@@ -469,14 +469,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(PeerStatusIndicator));
       await tester.pumpAndSettle();
+      expect(find.textContaining('192.168.100.123'), findsNothing);
+      await tester.tap(find.text('Phone with a long paired device name'));
+      await tester.pumpAndSettle();
       expect(
-        find.text('192.168.100.123 · 100.84.12.5 · 172.20.0.1'),
+        find.text('192.168.100.123:9527 · Last sync 14:05'),
         findsOneWidget,
       );
       final label = switch (state) {
         PeerConnectionState.waiting => 'Waiting',
         PeerConnectionState.syncing => 'Syncing',
-        PeerConnectionState.synced => 'Synced · 192.168.100.123:9527 · 14:05',
+        PeerConnectionState.synced => 'Synced',
         PeerConnectionState.offline => 'Offline',
       };
       expect(

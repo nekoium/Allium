@@ -8,6 +8,8 @@ import 'package:window_manager/window_manager.dart';
 
 import '../controller.dart';
 import '../core/model.dart';
+import '../core/space.dart';
+import 'files.dart';
 import 'card.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -51,22 +53,71 @@ class _InboxPageState extends State<InboxPage> {
     if (!mounted) return false;
     return await showDialog<bool>(
           context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Send large file?'),
-            scrollable: true,
-            content: Text(
-              '$name\n${(bytes / 1048576).toStringAsFixed(2)} MiB ($bytes bytes)',
+          builder: (context) => Dialog(
+            insetPadding: const EdgeInsets.all(16),
+            constraints: const BoxConstraints(maxWidth: 320),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
+            backgroundColor: Colors.white,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Send large file?',
+                    style: TextStyle(
+                      fontSize: 20,
+                      height: 1.3,
+                      fontWeight: FontWeight.w500,
+                      color: aubergine,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      fileIcon,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(name),
+                            const SizedBox(height: 4),
+                            Text(
+                              fileSize(bytes),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: secondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('Send'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Send'),
-              ),
-            ],
+            ),
           ),
         ) ??
         false;
@@ -76,18 +127,32 @@ class _InboxPageState extends State<InboxPage> {
     if (mounted) setState(() {});
   }
 
-  void _notice(String message) {
+  void _notice(String message, {SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
-    );
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: action,
+          persist: false,
+          actionOverflowThreshold: .42,
+          duration: const Duration(seconds: 4),
+        ),
+      );
   }
 
-  void _error(Object error) => _notice(error.toString());
+  void _error(Object error) => _notice(userMessage(error));
 
   Future<void> _download(CardRecord card) => app.run(() async {
     final path = await app.platform.download(card);
-    _notice('Saved to $path');
+    _notice(
+      'Saved to Downloads',
+      action: SnackBarAction(
+        label: app.platform.isWindows ? 'Open folder' : 'Open',
+        onPressed: () => app.run(() => app.platform.openDownload(path)),
+      ),
+    );
   });
 
   bool _key(KeyEvent event) {
@@ -305,9 +370,10 @@ class _InboxPageState extends State<InboxPage> {
             index: index,
             onError: _error,
             progress: card.size == null ? null : app.progress(card.file!),
-            onTransfer:
-                app.store.pending(card) && app.store.config.mode == 'lan'
-                ? () => app.run(() => app.toggleTransfer(card.file!))
+            retrying: card.size != null && app.retrying(card.file!),
+            onRetry: () => app.run(() => app.retryTransfer(card)),
+            onCancel: app.store.pending(card) && app.store.config.mode == 'lan'
+                ? () => app.run(() => app.cancelTransfer(card))
                 : null,
             onCopy: card.kind == 'text' || app.platform.isWindows
                 ? () => app.run(() => app.platform.copy(card))
@@ -371,8 +437,8 @@ class _InboxPageState extends State<InboxPage> {
               style: TextStyle(fontSize: 12, color: secondary),
             ),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          OverflowBar(
+            alignment: MainAxisAlignment.end,
             children: [
               if (session.allowed)
                 const Padding(
@@ -409,7 +475,8 @@ class _InboxPageState extends State<InboxPage> {
         child: Column(
           children: [
             _header(),
-            if (app.pairing.pending != null) _pairingPrompt(),
+            if (app.pairing.pending != null)
+              Flexible(child: SingleChildScrollView(child: _pairingPrompt())),
             if (!settings) _search(),
             Expanded(
               child: settings ? SettingsPage(controller: app) : _stream(),
@@ -419,4 +486,49 @@ class _InboxPageState extends State<InboxPage> {
       ),
     ),
   );
+}
+
+String userMessage(Object error) {
+  final reason = switch (error) {
+    FormatException() => error.message,
+    PlatformException() => error.message,
+    String() => error,
+    _ => null,
+  };
+  if (error is LowSpace || reason == const LowSpace().toString()) {
+    return 'Not enough space';
+  }
+  if (error is PlatformException) {
+    return switch (error.code) {
+      'open' => 'Cannot open download',
+      'settings' => 'Cannot open settings',
+      'clipboard' => 'Clipboard unavailable',
+      'hotkey' => 'Shortcut unavailable',
+      'startup' => 'Cannot access startup settings',
+      'share' => 'Cannot share file',
+      _ => 'Cannot access file',
+    };
+  }
+  if (error is FileSystemException) return 'Cannot access file';
+  if (error is SocketException || error is TimeoutException) {
+    return 'Connection lost';
+  }
+  const safe = {
+    'Cannot open link',
+    'Unsupported image',
+    'Image exceeds 20 MiB',
+    'Folder files cannot exceed 20 MiB',
+    'File size changed',
+    'Large files require LAN mode',
+    'Cannot import file',
+    'Invalid Allium QR',
+    'Pairing expired',
+    'This is your device',
+    'Too many peers',
+    'Device identity changed',
+    'Device key changed',
+    'LAN pairing is unavailable',
+  };
+  if (reason == 'Image exceeds 20 MB') return 'Image exceeds 20 MiB';
+  return safe.contains(reason) ? reason! : 'Something went wrong. Try again.';
 }

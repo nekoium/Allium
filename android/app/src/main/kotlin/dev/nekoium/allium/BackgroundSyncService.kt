@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodChannel
 
 /** Keeps the cached UI Flutter engine's existing sync loop in a foreground process. */
 class BackgroundSyncService : Service() {
@@ -17,7 +19,14 @@ class BackgroundSyncService : Service() {
         private const val NOTIFICATION = 3
         private const val GROUP_CHILD = 4
         var running = false
-            private set
+            private set(value) {
+                if (field == value) return
+                field = value
+                FlutterEngineCache.getInstance().get("allium")?.let { engine ->
+                    MethodChannel(engine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
+                        .invokeMethod("backgroundChanged", value)
+                }
+            }
     }
 
     override fun onCreate() {

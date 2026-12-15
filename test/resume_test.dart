@@ -240,7 +240,7 @@ void main() {
         while (rx.progress(card.file!) != null) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
-        expect(target.failures[card.file], contains('Free space'));
+        expect(target.failures[card.file], 'Not enough space');
         expect(await target.partial(card).data.exists(), isFalse);
       });
       await rx.sync();
@@ -351,7 +351,7 @@ void main() {
         expect(calls, i);
         now = now.add(const Duration(seconds: 1));
       }
-      expect(target.failures[card.file], contains('retry'));
+      expect(target.failures[card.file], 'Connection lost');
       await exchange();
       expect(calls, 5);
       await rx.retry(card.file!);
