@@ -1,0 +1,73 @@
+name: Inbox acceptance 25
+on:
+  push:
+    branches: [nekoium/allium-ui-v2]
+    paths:
+      - .github/workflows/ui25.yml
+      - tools/ui25/**
+      - lib/**
+      - test/**
+      - android/**
+      - windows/**
+permissions:
+  contents: read
+concurrency:
+  group: inbox-25-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  capture:
+    if: github.repository == 'nekoium/Allium'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: Require standard GitHub hosted VM
+        shell: bash
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: runner.os == 'Linux'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Prepare production Dart sources and previous client baseline
+        shell: bash
+        run: |
+          set -eu
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          mkdir -p .tmp/old evidence
+          git archive 3cc77980774b79fed68a73dc4dceb4bc0d4b31d3 lib | tar -xf - -C .tmp/old
+          cp tools/ui25/client.dart.in .tmp/client.dart
+          node -e "const fs=require(\"fs\");fs.writeFileSync(\".tmp/previous.dart\",fs.readFileSync(\".tmp/client.dart\",\"utf8\").replaceAll(\"package:allium/\",\"old/lib/\"))"
+          git rev-parse HEAD > evidence/head.txt
+      - name: Check source and run automated tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./.tools/flutter/bin/flutter.bat --version
+          ./tools/Bootstrap.ps1 -Flutter "$PWD/.tools/flutter/bin/flutter.bat"
+          ./.tools/flutter/bin/dart.bat analyze lib test
+          if ($LASTEXITCODE) {throw "analysis"}
+          ./.tools/flutter/bin/dart.bat format --output=none --set-exit-if-changed lib test
+          if ($LASTEXITCODE) {throw "format"}
+          ./.tools/flutter/bin/flutter.bat test --no-pub --reporter expanded
+      - name: Windows client
+        if: always() && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./tools/ui25/windows.ps1
+      - name: Android client on a fresh emulator
+        if: runner.os == 'Linux'
+        run: bash tools/ui25/android.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && runner.environment == 'github-hosted'
+        with:
+          name: ui25-${{ runner.os }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error

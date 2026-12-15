@@ -97,7 +97,7 @@ class _BootState extends State<_Boot> {
                 child: Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: SelectableText(error.toString()),
+                    child: SelectableText(userMessage(error!)),
                   ),
                 ),
               ),
