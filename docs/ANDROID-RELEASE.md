@@ -27,7 +27,11 @@ Earlier development APKs used the debug key. Android cannot update those install
 
 ## GitHub Actions
 
-The release workflow builds Windows and Android on pushes to `main`, version tags and manual dispatches. Only version tags publish a GitHub Release, after both platform builds succeed. The tag must match the package version in `pubspec.yaml`. Existing assets are retained, and missing platform assets are added without replacing published downloads.
+The Release workflow builds Windows and Android on `v*` tag pushes and manual runs. Branch pushes do not run it. Only version tags publish a GitHub Release, after both platform builds succeed. The tag must match the package version in `pubspec.yaml`. Existing assets are retained, and missing platform assets are added without replacing published downloads.
+
+To warm the Gradle cache before a release, choose **Actions > Release > Run workflow** on `main`. This runs both builds and requires the signing secrets below, but does not publish. After Android verification and upload, a cache miss or partial hit saves dependency artifacts and metadata under the current dependency key. The keystore, Gradle configuration and build outputs are outside the cached paths.
+
+Tags can restore caches from `main`, not from other tags. After Gradle or Flutter dependency changes, a previous cache can still supply unchanged modules. Repeat the manual run after dependency changes or cache eviction. Cold builds and missing or expired dependencies still require network access.
 
 Configure these repository Actions secrets through an authenticated secret-management process:
 
