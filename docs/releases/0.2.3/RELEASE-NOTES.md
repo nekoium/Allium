@@ -5,6 +5,10 @@ Allium 0.2.3 makes it easier to see which file is arriving, what stopped a trans
 - After saving, choose **Open folder** on Windows or **Open** on Android. Long filenames keep their extensions visible.
 - In Settings, expand a device to see its address and last sync. When Windows blocks startup or Android restricts notifications or background sync, **Open settings** takes you to the system controls.
 
+<img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/01-windows-transfers.png" alt="Windows inbox with a 3 GiB video arriving and a Retry action on a disconnected transfer" width="350"> <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.2.3/docs/releases/0.2.3/02-windows-saved.png" alt="Windows inbox with a shortened filename, a collapsed note and the Open folder action after saving" width="350">
+
+*Captured in the Windows client with sample content and simulated transfer states.*
+
 ## Download and update
 
 - **Windows x64:** Quit Allium from the tray, extract [Allium-0.2.3-windows-x64.zip](https://github.com/nekoium/Allium/releases/download/v0.2.3/Allium-0.2.3-windows-x64.zip), and run `Allium/allium.exe`. The portable executable is unsigned.

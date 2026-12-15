@@ -141,6 +141,21 @@ Future<void> main() async {
         await transfers({"a":"Mountain trail.mp4","c":"Trail photos.zip"});
         await shot("transfer");
         if (!baseline) {
+          final target = android ? 48 : 40;
+          for (final label in ["Settings", "Paste", "Attach", "Delete"]) {
+            final size = find((w)=>w is IconButton && w.tooltip == label)?.size;
+            log("$prefix $label target $size");
+            if (size == null || size.shortestSide < target) log("TARGET_ERROR $label");
+          }
+          if (!android) {
+            final cancel = find((w)=>w is TextButton && w.child is Text && (w.child as Text).data=="Cancel");
+            final focus = find((w)=>w is Focus && w.focusNode!=null && w.focusNode!.canRequestFocus && w.focusNode!.context?.findAncestorWidgetOfExactType<TextButton>() == cancel?.widget);
+            if (focus != null && cancel!=null) {
+              (focus.widget as Focus).focusNode!.requestFocus();
+              await shot("focus");
+              log("$prefix Cancel focused: ${(focus.widget as Focus).focusNode!.hasFocus}");
+            }
+          }
           press("Cancel");
           await shot("discard");
           press("Keep transfer");
@@ -151,6 +166,11 @@ Future<void> main() async {
         await show();
         app.platform.confirmLarge!(longName,total);
         await shot("long");
+        if (!baseline) {
+          final button = find((w)=>w is FilledButton && w.child is Text && (w.child as Text).data=="Send");
+          final box = button?.findRenderObject() as RenderBox?;
+          if (box==null || box.localToGlobal(Offset.zero).dy + box.size.height > size.height) log("SEND_ERROR $prefix");
+        }
         await transfers({"d":"Trail photos.zip","e":"Route.zip"});
         await shot("space-cancelled");
         await transfers({"b":"Cliff walk.mp4","f":"Lake.zip"});
@@ -216,6 +236,17 @@ Future<void> main() async {
         log("$prefix Back returned to inbox: ${find((w)=>w is IconButton && w.tooltip=="Settings")!=null}");
         await clear();
       }
+    }
+    if (!baseline && android) {
+      final sample = File("${root.path}/Field-notes.txt");
+      await sample.writeAsString("Meet at the north gate at nine.");
+      final card = await store.addAttachment(sample);
+      final uri = await app.platform.download(card);
+      try {
+        await native.invokeMethod<void>("openDownload", uri);
+        await wait(1500);
+        log("Android Open dispatched");
+      } catch (e) { log("OPEN_ERROR $e"); }
     }
     await app.close();
     log("DONE");

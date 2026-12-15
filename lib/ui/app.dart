@@ -60,7 +60,7 @@ class _InboxPageState extends State<InboxPage> {
               borderRadius: BorderRadius.circular(16),
             ),
             backgroundColor: Colors.white,
-            child: SingleChildScrollView(
+            child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -76,28 +76,24 @@ class _InboxPageState extends State<InboxPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      fileIcon,
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(name),
-                            const SizedBox(height: 4),
-                            Text(
-                              fileSize(bytes),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: secondary,
-                              ),
-                            ),
-                          ],
-                        ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          fileIcon,
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(name)),
+                        ],
                       ),
-                    ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 29, top: 4),
+                    child: Text(
+                      fileSize(bytes),
+                      style: const TextStyle(fontSize: 13, color: secondary),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   OverflowBar(
