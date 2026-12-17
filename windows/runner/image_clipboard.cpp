@@ -38,16 +38,20 @@ ImageClipboard::~ImageClipboard() { Cancel(); }
 
 bool ImageClipboard::Begin(int64_t id, DWORD sequence) {
   if (sequence != GetClipboardSequenceNumber()) return false;
-  const bool replacing = owner_ && GetClipboardOwner() == owner_;
+  // Reuse our pending reservation. A paste already waiting on it should
+  // receive the latest image, and there is no gap to reclaim from a new owner.
+  if (owner_ && GetClipboardOwner() == owner_) {
+    id_ = id;
+    return true;
+  }
   Cancel();
-  if (replacing && !GetClipboardOwner()) sequence = GetClipboardSequenceNumber();
   id_ = id;
   pixels_ = std::promise<HGLOBAL>();
   pending_ = pixels_.get_future();
   transferred_ = success_ = false;
   std::promise<HWND> ready;
   auto started = ready.get_future();
-  thread_ = std::thread([this, &ready] {
+  thread_ = std::thread([this, ready = std::move(ready)]() mutable {
     HWND hwnd = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0,
                                 HWND_MESSAGE, nullptr, nullptr, nullptr);
     if (hwnd) {

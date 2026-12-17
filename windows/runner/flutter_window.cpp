@@ -113,6 +113,29 @@ flutter::EncodableList DropPaths(HDROP drop) {
   return paths;
 }
 
+bool CopyText(HWND window, const std::wstring& text, DWORD sequence) {
+  if (text.empty() || text.find(L'\0') != std::wstring::npos) return false;
+  const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+  HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes);
+  if (!data) return false;
+  auto* buffer = GlobalLock(data);
+  bool copied = false;
+  if (buffer) {
+    memcpy(buffer, text.c_str(), bytes);
+    GlobalUnlock(data);
+    if (OpenClipboard(window)) {
+      if (sequence == GetClipboardSequenceNumber() && EmptyClipboard() &&
+          SetClipboardData(CF_UNICODETEXT, data)) {
+        data = nullptr;
+        copied = true;
+      }
+      if (!CloseClipboard()) copied = false;
+    }
+  }
+  if (data) GlobalFree(data);
+  return copied;
+}
+
 bool CopyFileDrop(HWND window, const std::wstring& path, DWORD sequence) {
   if (path.empty() || path.find(L'\0') != std::wstring::npos) return false;
   const DWORD attributes = GetFileAttributesW(path.c_str());
@@ -222,13 +245,17 @@ bool FlutterWindow::OnCreate() {
     } else if (call.method_name() == "cancelImage" && call.arguments()) {
       image_clipboard_.Cancel(call.arguments()->LongValue());
       result->Success();
-    } else if (call.method_name() == "copyFile" || call.method_name() == "beginImage" ||
-               call.method_name() == "finishImage") {
+    } else if (call.method_name() == "copyFile" || call.method_name() == "copyText" ||
+               call.method_name() == "beginImage" || call.method_name() == "finishImage") {
       const auto* args = call.arguments() ? std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
       bool ok = false;
-      if (args && args->size() == 2 && call.method_name() == "copyFile") {
-        auto* path = std::get_if<std::string>(&args->at(1));
-        ok = path && CopyFileDrop(GetHandle(), Wide(*path), static_cast<DWORD>(args->at(0).LongValue()));
+      if (args && args->size() == 2 && (call.method_name() == "copyFile" || call.method_name() == "copyText")) {
+        auto* value = std::get_if<std::string>(&args->at(1));
+        const auto sequence = static_cast<DWORD>(args->at(0).LongValue());
+        ok = value && (call.method_name() == "copyFile"
+            ? CopyFileDrop(GetHandle(), Wide(*value), sequence)
+            : CopyText(GetHandle(), Wide(*value), sequence));
+        if (ok) image_clipboard_.Cancel();
       } else if (args && args->size() == 2 && call.method_name() == "beginImage") {
         ok = image_clipboard_.Begin(args->at(0).LongValue(), static_cast<DWORD>(args->at(1).LongValue()));
       } else if (args && args->size() == 4 && call.method_name() == "finishImage") {

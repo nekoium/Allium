@@ -31,9 +31,9 @@ jobs:
         run: |
           ./.tools/flutter/bin/dart.bat analyze lib test
           $failed=$LASTEXITCODE
-          ./.tools/flutter/bin/dart.bat format -o show lib test | Out-Null
-          ./.tools/flutter/bin/dart.bat format --output=none --set-exit-if-changed lib test
+          ./.tools/flutter/bin/dart.bat format --set-exit-if-changed lib test
           $failed+=$LASTEXITCODE
+          git diff -- lib test
           ./.tools/flutter/bin/flutter.bat test --no-pub --reporter expanded
           if ($failed -or $LASTEXITCODE) {throw 'Checks failed'}
       - name: Hosted Windows paste

@@ -1,12 +1,61 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:allium/ui/app.dart';
+import 'package:allium/controller.dart';
+import 'package:allium/core/model.dart';
+import 'old/lib/ui/app.dart' as oldApp;
+import 'old/lib/controller.dart' as oldController;
+import 'old/lib/core/model.dart' as oldModel;
 import 'package:flutter/services.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/platform.dart';
 import 'old/lib/core/store.dart' as old;
 import 'old/lib/platform.dart' as previous;
+
+class Controlled extends PlatformServices {
+  Controlled(super.store);
+  final ready = Completer<void>();
+  @override
+  Future<void> copy(CardRecord card) => ready.future;
+}
+
+class Baseline extends previous.PlatformServices {
+  Baseline(super.store);
+  final ready = Completer<void>();
+  @override
+  Future<void> copy(oldModel.CardRecord card) => ready.future;
+}
+
+Future<void> capture(Widget app, String label, double scale, Completer<void> ready) async {
+  const size = Size(380,548);
+  final key = GlobalKey();
+  runApp(Align(alignment: Alignment.topLeft, child: SizedBox.fromSize(size:size,
+    child:RepaintBoundary(key:key,child:MediaQuery(data:MediaQueryData(size:size,
+      textScaler:TextScaler.linear(scale)),child:app)))));
+  Future<void> wait() => Future<void>.delayed(const Duration(milliseconds:350));
+  await wait();
+  void visit(Element e) {
+    final w=e.widget;
+    if (w is IconButton && w.tooltip=='Copy') {w.onPressed!();return;}
+    e.visitChildren(visit);
+  }
+  visit(key.currentContext! as Element);
+  for (final state in ['pending','ready']) {
+    if (state=='ready') ready.complete();
+    await wait();
+    final render=key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+    if (render.size!=size) throw StateError('${render.size}');
+    final shot=await render.toImage(pixelRatio:2);
+    final png=await shot.toByteData(format:ui.ImageByteFormat.png);
+    await File('evidence/$label-$scale-$state.png').writeAsBytes(png!.buffer.asUint8List());
+    shot.dispose();
+  }
+  runApp(const SizedBox());
+  await wait();
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -48,6 +97,15 @@ Future<void> main() async {
       await Future<void>.delayed(const Duration(milliseconds:500));
       await target('$variant-later');
       if ((variant=='after' && !success) || (variant=='external' && success)) throw StateError(variant);
+    }
+    await store.delete(card.id);
+    await before.delete(baseline.id);
+    await before.addText('newer');
+    for (final scale in [1.0,2.0]) {
+      final a=Baseline(before);
+      final b=Controlled(store);
+      await capture(oldApp.AlliumApp(controller:oldController.AppController(before,a)), 'before',scale,a.ready);
+      await capture(AlliumApp(controller:AppController(store,b)), 'after',scale,b.ready);
     }
     exit(0);
   } catch(e,s) {record('$e\n$s');exit(1);}

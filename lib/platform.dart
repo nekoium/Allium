@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -321,21 +321,27 @@ class PlatformServices with WindowListener, TrayListener {
         : {'path': _cardFile(card).absolute.path, 'name': _cardFileName(card)},
   );
 
-  static final _sequence = DynamicLibrary.open(
-    'user32.dll',
-  ).lookupFunction<Uint32 Function(), int Function()>('GetClipboardSequenceNumber');
+  static final _user32 = DynamicLibrary.open('user32.dll');
+  static final _sequence = _user32
+      .lookupFunction<Uint32 Function(), int Function()>(
+        'GetClipboardSequenceNumber',
+      );
 
   int clipboardSequence() => _sequence();
   int _copyId = 0;
 
   Future<void> copy(CardRecord card) async {
     final id = ++_copyId;
-    if (card.kind == 'text') {
+    if (!isWindows) {
       await Clipboard.setData(ClipboardData(text: card.text!));
       return;
     }
     // Sample at the click, not after a channel round trip or file export.
     final sequence = clipboardSequence();
+    if (card.kind == 'text') {
+      await native.invokeMethod<void>('copyText', [sequence, card.text!]);
+      return;
+    }
     if (card.kind == 'file') {
       final exported = await store.exportAttachment(card);
       if (id != _copyId) return;

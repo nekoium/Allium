@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -17,6 +18,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
+
+class _ControlledCopy extends PlatformServices {
+  _ControlledCopy(super.store);
+  final requests = <Completer<void>>[];
+
+  @override
+  Future<void> copy(CardRecord card) {
+    final request = Completer<void>();
+    requests.add(request);
+    return request.future;
+  }
+}
 
 class _RealHttpOverrides extends HttpOverrides {}
 
@@ -40,6 +53,44 @@ void main() {
   tearDown(() async {
     await app.close();
     await directory.delete(recursive: true);
+  });
+
+  testWidgets('only the latest successful copy briefly shows a check', (
+    tester,
+  ) async {
+    final platform = _ControlledCopy(store);
+    app = AppController(store, platform);
+    await tester.runAsync(() async {
+      await store.addText('First');
+      await store.addText('Second');
+    });
+    await tester.pumpWidget(AlliumApp(controller: app));
+    final original = tester.getRect(find.byTooltip('Copy').first);
+    await tester.tap(find.byTooltip('Copy').first);
+    await tester.pump();
+    expect(tester.getRect(find.byTooltip('Copying')), original);
+    expect(find.byTooltip('Copied'), findsNothing);
+    await tester.tap(find.byTooltip('Copy'));
+    await tester.pump();
+    platform.requests.first.complete();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Copying'), findsOneWidget);
+    expect(find.byTooltip('Copied'), findsNothing);
+    platform.requests.last.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byTooltip('Copied'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1600));
+    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Copy').first);
+    await tester.pump();
+    platform.requests.last.completeError(PlatformException(code: 'clipboard'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    expect(find.byTooltip('Copied'), findsNothing);
+    expect(find.text('Clipboard unavailable'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
