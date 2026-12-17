@@ -3,6 +3,12 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne '
 & ./.tools/flutter/bin/flutter.bat build windows --debug --no-pub -t .tmp/client.dart
 if ($LASTEXITCODE) {throw 'Windows build failed'}
 Add-Type -AssemblyName System.Windows.Forms
+# Initialize WinForms and OLE before timing the baseline's first paste.
+# On a cold VM the first GetImage can take longer than the entire copy.
+[Windows.Forms.Clipboard]::SetText('warmup')
+if ([Windows.Forms.Clipboard]::GetImage() -or [Windows.Forms.Clipboard]::GetText() -ne 'warmup') {
+  throw 'Clipboard reader failed its synthetic preflight'
+}
 $info=[Diagnostics.ProcessStartInfo]::new("$PWD/build/windows/x64/runner/Debug/allium.exe", '--startup')
 $info.UseShellExecute=$false
 $info.CreateNoWindow=$true

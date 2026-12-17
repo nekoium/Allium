@@ -101,22 +101,28 @@ void main() {
     await platform.dispose();
   });
 
-  test('failed image read releases its delayed clipboard reservation', () async {
-    final platform = _WindowsPlatform(store);
-    addTearDown(platform.dispose);
-    final card = await store.addImage(bmp());
-    await store.imageFile(card.image!).delete();
-    final calls = <String>[];
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(native, (call) async {
-      calls.add(call.method);
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-    await expectLater(platform.copy(card), throwsA(isA<FileSystemException>()));
-    expect(calls, ['beginImage', 'cancelImage']);
-  });
+  test(
+    'failed image read releases its delayed clipboard reservation',
+    () async {
+      final platform = _WindowsPlatform(store);
+      addTearDown(platform.dispose);
+      final card = await store.addImage(bmp());
+      await store.imageFile(card.image!).delete();
+      final calls = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      await expectLater(
+        platform.copy(card),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(calls, ['beginImage', 'cancelImage']);
+    },
+  );
 
   test(
     'Windows clipboard imports all files and copies a named Explorer payload',
