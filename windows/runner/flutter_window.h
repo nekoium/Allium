@@ -9,6 +9,7 @@
 #include <flutter/encodable_value.h>
 
 #include "win32_window.h"
+#include "image_clipboard.h"
 
 constexpr UINT kAlliumActivateMessage = WM_APP + 43;
 
@@ -29,6 +30,7 @@ class FlutterWindow : public Win32Window {
  private:
   // The project to run.
   flutter::DartProject project_;
+  ImageClipboard image_clipboard_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

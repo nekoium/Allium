@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -267,6 +268,11 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> paste() async {
     if (isWindows) {
+      // Reading our own delayed DIB on Flutter's platform thread would
+      // block the finishImage call that supplies it.
+      while (_pendingImage != null) {
+        await _pendingImage!.future;
+      }
       final paths =
           await native.invokeListMethod<String>('clipboardFiles') ?? [];
       if (paths.isNotEmpty) {
@@ -320,31 +326,75 @@ class PlatformServices with WindowListener, TrayListener {
         : {'path': _cardFile(card).absolute.path, 'name': _cardFileName(card)},
   );
 
+  static final _user32 = DynamicLibrary.open('user32.dll');
+  static final _sequence = _user32
+      .lookupFunction<Uint32 Function(), int Function()>(
+        'GetClipboardSequenceNumber',
+      );
+
+  int clipboardSequence() => _sequence();
+  int _copyId = 0;
+  Completer<void>? _pendingImage;
+
+  void _requireCurrent(int id) {
+    if (id != _copyId) throw PlatformException(code: 'clipboard');
+  }
+
   Future<void> copy(CardRecord card) async {
-    if (card.kind == 'text') {
+    final id = ++_copyId;
+    if (!isWindows) {
       await Clipboard.setData(ClipboardData(text: card.text!));
+      return;
+    }
+    // Sample at the click, not after a channel round trip or file export.
+    final sequence = clipboardSequence();
+    if (card.kind == 'text') {
+      await native.invokeMethod<void>('copyText', [sequence, card.text!]);
       return;
     }
     if (card.kind == 'file') {
       final exported = await store.exportAttachment(card);
-      await native.invokeMethod<void>('copyFile', exported.absolute.path);
+      _requireCurrent(id);
+      await native.invokeMethod<void>('copyFile', [
+        sequence,
+        exported.absolute.path,
+      ]);
       return;
     }
-    final bytes = await _cardFile(card).readAsBytes();
-    // PNG is the interoperable native clipboard format (including Windows DIB).
-    final codec = await ui.instantiateImageCodec(bytes);
+    final file = _cardFile(card);
+    final pending = _pendingImage = Completer<void>();
+    ui.Codec? codec;
+    ui.Image? image;
+    var reserved = false;
     try {
-      final frame = await codec.getNextFrame();
-      try {
-        final png = await frame.image.toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        await Pasteboard.writeImage(png!.buffer.asUint8List());
-      } finally {
-        frame.image.dispose();
-      }
+      await native.invokeMethod<void>('beginImage', [id, sequence]);
+      reserved = true;
+      final bytes = await file.readAsBytes();
+      _requireCurrent(id);
+      codec = await ui.instantiateImageCodec(bytes);
+      image = (await codec.getNextFrame()).image;
+      _requireCurrent(id);
+      final pixels = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      _requireCurrent(id);
+      if (pixels == null) throw StateError('Cannot decode image');
+      await native.invokeMethod<void>('finishImage', [
+        id,
+        image.width,
+        image.height,
+        Uint8List.sublistView(pixels),
+      ]);
+      reserved = false;
     } finally {
-      codec.dispose();
+      image?.dispose();
+      codec?.dispose();
+      try {
+        if (reserved) await native.invokeMethod<void>('cancelImage', id);
+      } finally {
+        pending.complete();
+        if (_pendingImage == pending) _pendingImage = null;
+      }
     }
   }
 

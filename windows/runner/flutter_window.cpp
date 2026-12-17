@@ -113,7 +113,30 @@ flutter::EncodableList DropPaths(HDROP drop) {
   return paths;
 }
 
-bool CopyFileDrop(HWND window, const std::wstring& path) {
+bool CopyText(HWND window, const std::wstring& text, DWORD sequence) {
+  if (text.empty() || text.find(L'\0') != std::wstring::npos) return false;
+  const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+  HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes);
+  if (!data) return false;
+  auto* buffer = GlobalLock(data);
+  bool copied = false;
+  if (buffer) {
+    memcpy(buffer, text.c_str(), bytes);
+    GlobalUnlock(data);
+    if (OpenClipboard(window)) {
+      if (sequence == GetClipboardSequenceNumber() && EmptyClipboard() &&
+          SetClipboardData(CF_UNICODETEXT, data)) {
+        data = nullptr;
+        copied = true;
+      }
+      if (!CloseClipboard()) copied = false;
+    }
+  }
+  if (data) GlobalFree(data);
+  return copied;
+}
+
+bool CopyFileDrop(HWND window, const std::wstring& path, DWORD sequence) {
   if (path.empty() || path.find(L'\0') != std::wstring::npos) return false;
   const DWORD attributes = GetFileAttributesW(path.c_str());
   if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
@@ -138,12 +161,13 @@ bool CopyFileDrop(HWND window, const std::wstring& path) {
   if (operation) GlobalUnlock(effect);
   const auto preferred = RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
   if (drop && operation && preferred && OpenClipboard(window)) {
-    if (EmptyClipboard() && SetClipboardData(CF_HDROP, files)) {
+    if (sequence == GetClipboardSequenceNumber() && EmptyClipboard() &&
+        SetClipboardData(CF_HDROP, files)) {
       files = nullptr;  // The clipboard now owns this handle.
       copied = true;   // CF_HDROP alone also defaults to a copy.
       if (SetClipboardData(preferred, effect)) effect = nullptr;
     }
-    CloseClipboard();
+    if (!CloseClipboard()) copied = false;
   }
   if (files) GlobalFree(files);
   if (effect) GlobalFree(effect);
@@ -218,10 +242,29 @@ bool FlutterWindow::OnCreate() {
         CloseClipboard();
       }
       result->Success(flutter::EncodableValue(paths));
-    } else if (call.method_name() == "copyFile") {
-      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
-      if (path && CopyFileDrop(GetHandle(), Wide(*path))) result->Success();
-      else result->Error("clipboard", "Cannot copy file to the clipboard");
+    } else if (call.method_name() == "cancelImage" && call.arguments()) {
+      image_clipboard_.Cancel(call.arguments()->LongValue());
+      result->Success();
+    } else if (call.method_name() == "copyFile" || call.method_name() == "copyText" ||
+               call.method_name() == "beginImage" || call.method_name() == "finishImage") {
+      const auto* args = call.arguments() ? std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
+      bool ok = false;
+      if (args && args->size() == 2 && (call.method_name() == "copyFile" || call.method_name() == "copyText")) {
+        auto* value = std::get_if<std::string>(&args->at(1));
+        const auto sequence = static_cast<DWORD>(args->at(0).LongValue());
+        ok = value && (call.method_name() == "copyFile"
+            ? CopyFileDrop(GetHandle(), Wide(*value), sequence)
+            : CopyText(GetHandle(), Wide(*value), sequence));
+        if (ok) image_clipboard_.Cancel();
+      } else if (args && args->size() == 2 && call.method_name() == "beginImage") {
+        ok = image_clipboard_.Begin(args->at(0).LongValue(), static_cast<DWORD>(args->at(1).LongValue()));
+      } else if (args && args->size() == 4 && call.method_name() == "finishImage") {
+        auto* bytes = std::get_if<std::vector<uint8_t>>(&args->at(3));
+        ok = bytes && image_clipboard_.Finish(args->at(0).LongValue(),
+            std::get<int>(args->at(1)), std::get<int>(args->at(2)), *bytes);
+      }
+      if (ok) result->Success();
+      else result->Error("clipboard", "Cannot copy to the clipboard");
     } else if (call.method_name() == "openDownload" || call.method_name() == "openSettings") {
       const bool folder = call.method_name() == "openDownload";
       const auto* arg = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;

@@ -7,6 +7,16 @@ import 'package:allium/platform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
+class _WindowsPlatform extends PlatformServices {
+  _WindowsPlatform(super.store);
+
+  @override
+  bool get isWindows => true;
+
+  @override
+  int clipboardSequence() => 123;
+}
+
 // One red pixel, uncompressed 24-bit Windows BMP including row padding.
 Uint8List bmp() {
   final bytes = Uint8List(58);
@@ -92,6 +102,29 @@ void main() {
   });
 
   test(
+    'failed image read releases its delayed clipboard reservation',
+    () async {
+      final platform = _WindowsPlatform(store);
+      addTearDown(platform.dispose);
+      final card = await store.addImage(bmp());
+      await store.imageFile(card.image!).delete();
+      final calls = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      await expectLater(
+        platform.copy(card),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(calls, ['beginImage', 'cancelImage']);
+    },
+  );
+
+  test(
     'Windows clipboard imports all files and copies a named Explorer payload',
     () async {
       if (!Platform.isWindows) return;
@@ -105,11 +138,13 @@ void main() {
       messenger.setMockMethodCallHandler(native, (call) async {
         if (call.method == 'clipboardFiles') return [source.path, second.path];
         expect(call.method, 'copyFile');
-        copied = call.arguments as String;
+        final args = call.arguments as List;
+        expect(args.first, 123);
+        copied = args.last as String;
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-      final platform = PlatformServices(store);
+      final platform = _WindowsPlatform(store);
       addTearDown(platform.dispose);
       await platform.paste();
       expect(
