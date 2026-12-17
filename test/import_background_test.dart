@@ -11,6 +11,9 @@ class _WindowsPlatform extends PlatformServices {
   _WindowsPlatform(super.store);
 
   @override
+  bool get isWindows => true;
+
+  @override
   int clipboardSequence() => 123;
 }
 
@@ -96,6 +99,23 @@ void main() {
     expect(calls, ['clipboardFiles']);
     expect(store.cards.single.image, endsWith('.png'));
     await platform.dispose();
+  });
+
+  test('failed image read releases its delayed clipboard reservation', () async {
+    final platform = _WindowsPlatform(store);
+    addTearDown(platform.dispose);
+    final card = await store.addImage(bmp());
+    await store.imageFile(card.image!).delete();
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    await expectLater(platform.copy(card), throwsA(isA<FileSystemException>()));
+    expect(calls, ['beginImage', 'cancelImage']);
   });
 
   test(

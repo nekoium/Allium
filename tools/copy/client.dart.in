@@ -82,22 +82,31 @@ Future<void> main() async {
         await Future<void>.delayed(const Duration(milliseconds:10));
       }
     }
-    for (final variant in ['before','after','external','rapid']) {
+    final blue = ui.PictureRecorder();
+    ui.Canvas(blue).drawColor(const ui.Color(0xff1144cc),ui.BlendMode.src);
+    final small = await blue.endRecording().toImage(64,48);
+    final next = await store.addImage((await small.toByteData(format:ui.ImageByteFormat.png))!.buffer.asUint8List());
+    small.dispose();
+    for (final variant in ['before','after','external','rapid','images']) {
       await Clipboard.setData(const ClipboardData(text:'previous'));
       final timer = Stopwatch()..start();
       final copy = (variant=='before' ? legacy.copy(baseline) : platform.copy(card))
         .then((_)=>true,onError:(Object error){record('$variant $error');return false;});
       if (variant=='rapid') {
         await platform.copy(await store.addText('newer'));
+      } else if (variant=='images') {
+        await Future<void>.delayed(const Duration(milliseconds:10));
+        await platform.copy(next);
       } else {
         await target('$variant-now');
       }
       final success = await copy;
-      record('$variant success=$success ${timer.elapsedMilliseconds} ms');
+      record('$variant firstRequestSuccess=$success ${timer.elapsedMilliseconds} ms');
       await Future<void>.delayed(const Duration(milliseconds:500));
       await target('$variant-later');
-      if ((variant=='after' && !success) || (variant=='external' && success)) throw StateError(variant);
+      if (success != (variant=='before' || variant=='after')) throw StateError(variant);
     }
+    await store.delete(next.id);
     await store.delete(card.id);
     await before.delete(baseline.id);
     await before.addText('newer');

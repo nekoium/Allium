@@ -9,7 +9,7 @@ $info.CreateNoWindow=$true
 $client=[Diagnostics.Process]::Start($info)
 try {
   $failures=0
-  foreach ($name in 'before-now','before-later','after-now','after-later','external-now','external-later','rapid-later') {
+  foreach ($name in 'before-now','before-later','after-now','after-later','external-now','external-later','rapid-later','images-later') {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     while (!(Test-Path ".tmp/$name")) {
       if ($client.HasExited -or $timer.Elapsed.TotalSeconds -gt 60) {throw "Missing $name"}
@@ -26,6 +26,7 @@ try {
       'before-now' {'previous'}
       'external-*' {'external'}
       'rapid-later' {'newer'}
+      'images-later' {'64x48 ff1144cc'}
       default {'4096x3072 ffcc3311'}
     }
     if ($actual -ne $expected) {$failures++}

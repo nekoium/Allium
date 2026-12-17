@@ -268,6 +268,11 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> paste() async {
     if (isWindows) {
+      // Reading our own delayed DIB on Flutter's platform thread would
+      // block the finishImage call that supplies it.
+      while (_pendingImage != null) {
+        await _pendingImage!.future;
+      }
       final paths =
           await native.invokeListMethod<String>('clipboardFiles') ?? [];
       if (paths.isNotEmpty) {
@@ -329,6 +334,11 @@ class PlatformServices with WindowListener, TrayListener {
 
   int clipboardSequence() => _sequence();
   int _copyId = 0;
+  Completer<void>? _pendingImage;
+
+  void _requireCurrent(int id) {
+    if (id != _copyId) throw PlatformException(code: 'clipboard');
+  }
 
   Future<void> copy(CardRecord card) async {
     final id = ++_copyId;
@@ -344,7 +354,7 @@ class PlatformServices with WindowListener, TrayListener {
     }
     if (card.kind == 'file') {
       final exported = await store.exportAttachment(card);
-      if (id != _copyId) return;
+      _requireCurrent(id);
       await native.invokeMethod<void>('copyFile', [
         sequence,
         exported.absolute.path,
@@ -352,20 +362,22 @@ class PlatformServices with WindowListener, TrayListener {
       return;
     }
     final file = _cardFile(card);
-    await native.invokeMethod<void>('beginImage', [id, sequence]);
+    final pending = _pendingImage = Completer<void>();
     ui.Codec? codec;
     ui.Image? image;
-    var submitted = false;
+    var reserved = false;
     try {
+      await native.invokeMethod<void>('beginImage', [id, sequence]);
+      reserved = true;
       final bytes = await file.readAsBytes();
-      if (id != _copyId) return;
+      _requireCurrent(id);
       codec = await ui.instantiateImageCodec(bytes);
       image = (await codec.getNextFrame()).image;
-      if (id != _copyId) return;
+      _requireCurrent(id);
       final pixels = await image.toByteData(
         format: ui.ImageByteFormat.rawStraightRgba,
       );
-      if (id != _copyId) return;
+      _requireCurrent(id);
       if (pixels == null) throw StateError('Cannot decode image');
       await native.invokeMethod<void>('finishImage', [
         id,
@@ -373,11 +385,16 @@ class PlatformServices with WindowListener, TrayListener {
         image.height,
         Uint8List.sublistView(pixels),
       ]);
-      submitted = true;
+      reserved = false;
     } finally {
       image?.dispose();
       codec?.dispose();
-      if (!submitted) await native.invokeMethod<void>('cancelImage', id);
+      try {
+        if (reserved) await native.invokeMethod<void>('cancelImage', id);
+      } finally {
+        pending.complete();
+        if (_pendingImage == pending) _pendingImage = null;
+      }
     }
   }
 
