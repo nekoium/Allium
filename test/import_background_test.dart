@@ -7,6 +7,13 @@ import 'package:allium/platform.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
+class _WindowsPlatform extends PlatformServices {
+  _WindowsPlatform(super.store);
+
+  @override
+  int clipboardSequence() => 123;
+}
+
 // One red pixel, uncompressed 24-bit Windows BMP including row padding.
 Uint8List bmp() {
   final bytes = Uint8List(58);
@@ -105,11 +112,13 @@ void main() {
       messenger.setMockMethodCallHandler(native, (call) async {
         if (call.method == 'clipboardFiles') return [source.path, second.path];
         expect(call.method, 'copyFile');
-        copied = call.arguments as String;
+        final args = call.arguments as List;
+        expect(args.first, 123);
+        copied = args.last as String;
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-      final platform = PlatformServices(store);
+      final platform = _WindowsPlatform(store);
       addTearDown(platform.dispose);
       await platform.paste();
       expect(

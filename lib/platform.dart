@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -320,31 +321,57 @@ class PlatformServices with WindowListener, TrayListener {
         : {'path': _cardFile(card).absolute.path, 'name': _cardFileName(card)},
   );
 
+  static final _sequence = DynamicLibrary.open(
+    'user32.dll',
+  ).lookupFunction<Uint32 Function(), int Function()>('GetClipboardSequenceNumber');
+
+  int clipboardSequence() => _sequence();
+  int _copyId = 0;
+
   Future<void> copy(CardRecord card) async {
+    final id = ++_copyId;
     if (card.kind == 'text') {
       await Clipboard.setData(ClipboardData(text: card.text!));
       return;
     }
+    // Sample at the click, not after a channel round trip or file export.
+    final sequence = clipboardSequence();
     if (card.kind == 'file') {
       final exported = await store.exportAttachment(card);
-      await native.invokeMethod<void>('copyFile', exported.absolute.path);
+      if (id != _copyId) return;
+      await native.invokeMethod<void>('copyFile', [
+        sequence,
+        exported.absolute.path,
+      ]);
       return;
     }
-    final bytes = await _cardFile(card).readAsBytes();
-    // PNG is the interoperable native clipboard format (including Windows DIB).
-    final codec = await ui.instantiateImageCodec(bytes);
+    final file = _cardFile(card);
+    await native.invokeMethod<void>('beginImage', [id, sequence]);
+    ui.Codec? codec;
+    ui.Image? image;
+    var submitted = false;
     try {
-      final frame = await codec.getNextFrame();
-      try {
-        final png = await frame.image.toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        await Pasteboard.writeImage(png!.buffer.asUint8List());
-      } finally {
-        frame.image.dispose();
-      }
+      final bytes = await file.readAsBytes();
+      if (id != _copyId) return;
+      codec = await ui.instantiateImageCodec(bytes);
+      image = (await codec.getNextFrame()).image;
+      if (id != _copyId) return;
+      final pixels = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      if (id != _copyId) return;
+      if (pixels == null) throw StateError('Cannot decode image');
+      await native.invokeMethod<void>('finishImage', [
+        id,
+        image.width,
+        image.height,
+        Uint8List.sublistView(pixels),
+      ]);
+      submitted = true;
     } finally {
-      codec.dispose();
+      image?.dispose();
+      codec?.dispose();
+      if (!submitted) await native.invokeMethod<void>('cancelImage', id);
     }
   }
 

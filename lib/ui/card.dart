@@ -17,6 +17,8 @@ class InboxCard extends StatefulWidget {
     required this.card,
     required this.store,
     this.onCopy,
+    this.copying = false,
+    this.copied = false,
     this.onDownload,
     this.onShare,
     this.progress,
@@ -33,6 +35,7 @@ class InboxCard extends StatefulWidget {
   final int index;
   final VoidCallback? onCopy, onDownload, onShare, onCancel, onRetry;
   final bool retrying;
+  final bool copying, copied;
   final int? progress;
   final VoidCallback onDelete;
   final Future<void> Function(String) onEdit;
@@ -493,9 +496,25 @@ class _InboxCardState extends State<InboxCard> {
             ],
             if (!pending && widget.onCopy != null)
               IconButton(
-                tooltip: 'Copy',
+                tooltip: widget.copying
+                    ? 'Copying'
+                    : widget.copied
+                    ? 'Copied'
+                    : 'Copy',
                 onPressed: widget.onCopy,
-                icon: const Icon(Icons.content_copy, size: 19, color: plum),
+                icon: widget.copying
+                    ? const SizedBox.square(
+                        dimension: 19,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: plum,
+                        ),
+                      )
+                    : Icon(
+                        widget.copied ? Icons.check : Icons.content_copy,
+                        size: 19,
+                        color: plum,
+                      ),
               ),
             if (!pending && widget.onDownload != null)
               IconButton(
