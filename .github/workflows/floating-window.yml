@@ -1,0 +1,36 @@
+name: Windows floating window
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/floating-window.yml
+      - windows/runner/floating_window.h
+      - windows/runner/flutter_window.cpp
+      - windows/runner/win32_window.cpp
+      - test/floating_window_test.cpp
+      - test/inbox_features_test.dart
+      - lib/platform.dart
+
+permissions:
+  contents: read
+
+jobs:
+  focus:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test foreground and shortcut transitions without desktop input
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /std:c++17 /W4 /WX /EHsc test\floating_window_test.cpp || exit /b 1
+          floating_window_test.exe
+      - name: Check the Flutter bridge and compile the runner without launching it
+        shell: pwsh
+        run: |
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout failed' }
+          ./tools/Bootstrap.ps1 -Flutter "$PWD/.tools/flutter/bin/flutter.bat"
+          ./.tools/flutter/bin/flutter.bat test --no-pub test/inbox_features_test.dart
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter tests failed' }
+          ./.tools/flutter/bin/flutter.bat build windows --release --no-pub

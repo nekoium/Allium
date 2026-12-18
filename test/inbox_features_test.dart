@@ -220,7 +220,6 @@ void main() {
       const screen = MethodChannel('dev.leanflutter.plugins/screen_retriever');
       final nativeCalls = <String>[];
       final windowCalls = <String>[];
-      var visible = false;
       messenger.setMockMethodCallHandler(native, (call) async {
         nativeCalls.add(call.method);
         return null;
@@ -228,11 +227,8 @@ void main() {
       messenger.setMockMethodCallHandler(window, (call) async {
         windowCalls.add(call.method);
         return switch (call.method) {
-          'isVisible' => visible,
           'isMinimized' || 'isMaximized' || 'isFullScreen' => false,
           'getBounds' => {'x': 0.0, 'y': 0.0, 'width': 380.0, 'height': 548.0},
-          'show' => visible = true,
-          'hide' => visible = false,
           _ => null,
         };
       });
@@ -271,13 +267,36 @@ void main() {
         );
       }
 
+      expect(nativeCalls, isNot(contains('showFloatingWindow')));
+      nativeCalls.clear();
       await dispatch('showWindow');
-      expect(visible, isTrue);
-      expect(windowCalls, contains('focus'));
+      platform.onWindowBlur();
+      // Native activation must not queue a re-show.
+      await dispatch('activated');
       await dispatch('toggleWindow');
-      expect(visible, isFalse);
+      platform.onWindowFocus();
+      platform.onWindowBlur(); // Late blur is checked against live HWND state.
       await dispatch('toggleWindow');
-      expect(visible, isTrue);
+      await dispatch('toggleWindow');
+      platform.onTrayIconMouseDown();
+      expect(nativeCalls, [
+        'showFloatingWindow',
+        'hideIfExternal',
+        'toggleFloatingWindow',
+        'hideIfExternal',
+        'toggleFloatingWindow',
+        'toggleFloatingWindow',
+        'showFloatingWindow',
+      ]);
+
+      nativeCalls.clear();
+      platform.modal = true;
+      platform.onWindowBlur();
+      await dispatch('toggleWindow');
+      platform.modal = false;
+      platform.pairingPrompt = true;
+      platform.onWindowBlur();
+      expect(nativeCalls, isEmpty);
     },
   );
 
