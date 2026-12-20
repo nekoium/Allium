@@ -10,6 +10,7 @@ import 'package:allium/core/pairing.dart';
 import 'package:allium/core/model.dart';
 import 'package:allium/platform.dart';
 import 'package:allium/ui/app.dart';
+import 'package:allium/ui/card.dart' show inboxPreview;
 import 'package:allium/ui/settings.dart';
 import 'package:allium/ui/theme.dart';
 import 'package:flutter/foundation.dart';
@@ -613,11 +614,16 @@ void main() {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       final card = await store.addImage(data!.buffer.asUint8List());
       // Avoid the Windows file decoder's memory-mapped fixture lock.
-      imageCache.putIfAbsent(
-        FileImage(store.imageFile(card.image!)),
-        () =>
-            OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
-      );
+      final source = FileImage(store.imageFile(card.image!));
+      for (final provider in <ImageProvider>[source, inboxPreview(source)]) {
+        imageCache.putIfAbsent(
+          await provider.obtainKey(ImageConfiguration.empty),
+          () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image.clone())),
+          ),
+        );
+      }
+      image.dispose();
     });
     app = AppController(store, PlatformServices(store));
     await tester.pumpWidget(AlliumApp(controller: app));

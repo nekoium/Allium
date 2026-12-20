@@ -34,6 +34,7 @@ class InboxPage extends StatefulWidget {
 }
 
 class _InboxPageState extends State<InboxPage> {
+  final previews = RecentPreviews();
   final query = TextEditingController();
   final searchFocus = FocusNode();
   StreamSubscription<Object>? errors;
@@ -188,6 +189,7 @@ class _InboxPageState extends State<InboxPage> {
     app.setSettingsVisible(false);
     unawaited(errors?.cancel());
     query.removeListener(_refresh);
+    previews.clear();
     query.dispose();
     searchFocus.dispose();
     super.dispose();
@@ -363,6 +365,7 @@ class _InboxPageState extends State<InboxPage> {
             key: ValueKey('content-${card.id}'),
             card: card,
             store: app.store,
+            previews: previews,
             index: index,
             onError: _error,
             progress: card.size == null ? null : app.progress(card.file!),

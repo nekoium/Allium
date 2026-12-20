@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,11 +12,53 @@ import 'theme.dart';
 
 const cardTextStyle = TextStyle(fontSize: 15, height: 23 / 15, color: ink);
 
+// The inbox can outlive Flutter's cache entries. Keep a bounded set of
+// first frames, not live streams (which would keep animations running).
+class RecentPreviews {
+  final _frames = <String, ui.Image>{};
+  int _bytes = 0;
+
+  ui.Image? lookup(String path) {
+    final frame = _frames.remove(path);
+    if (frame != null) _frames[path] = frame;
+    return frame;
+  }
+
+  void remember(String path, ui.Image frame) {
+    const budget = 32 * 1024 * 1024;
+    final bytes = frame.width * frame.height * 4;
+    if (bytes > budget || lookup(path) != null) return;
+    while (_bytes + bytes > budget || _frames.length >= 64) {
+      final oldest = _frames.remove(_frames.keys.first)!;
+      _bytes -= oldest.width * oldest.height * 4;
+      oldest.dispose();
+    }
+    _frames[path] = frame.clone();
+    _bytes += bytes;
+  }
+
+  void clear() {
+    for (final frame in _frames.values) {
+      frame.dispose();
+    }
+    _frames.clear();
+    _bytes = 0;
+  }
+}
+
+ResizeImage inboxPreview(FileImage source) => ResizeImage(
+  source,
+  policy: ResizeImagePolicy.fit,
+  width: 1280,
+  height: 640,
+);
+
 class InboxCard extends StatefulWidget {
   const InboxCard({
     super.key,
     required this.card,
     required this.store,
+    this.previews,
     this.onCopy,
     this.copying = false,
     this.copied = false,
@@ -32,6 +75,7 @@ class InboxCard extends StatefulWidget {
   });
   final CardRecord card;
   final CardStore store;
+  final RecentPreviews? previews;
   final int index;
   final VoidCallback? onCopy, onDownload, onShare, onCancel, onRetry;
   final bool retrying;
@@ -278,18 +322,31 @@ class _InboxCardState extends State<InboxCard> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxHeight: 260,
-            minHeight: 80,
-            minWidth: double.infinity,
-          ),
-          child: Image.file(
-            file,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const SizedBox(
-              height: 100,
-              child: Icon(Icons.broken_image_outlined),
+        child: SizedBox(
+          width: double.infinity,
+          height: 260,
+          child: Semantics(
+            image: true,
+            child: Image(
+              key: ValueKey(file.path),
+              image: inboxPreview(FileImage(file)),
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+              frameBuilder: (_, child, frame, _) {
+                // Both attachment and inline file names are content hashes.
+                if (frame == null) {
+                  final previous = widget.previews?.lookup(file.path);
+                  return previous == null
+                      ? const Icon(Icons.image_outlined, color: plum)
+                      : RawImage(image: previous, fit: BoxFit.contain);
+                }
+                if (frame == 0 && child is RawImage && child.image != null) {
+                  widget.previews?.remember(file.path, child.image!);
+                }
+                return child;
+              },
+              errorBuilder: (_, _, _) =>
+                  const Icon(Icons.broken_image_outlined),
             ),
           ),
         ),
