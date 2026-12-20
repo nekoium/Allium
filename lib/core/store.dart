@@ -28,6 +28,19 @@ class CardStore {
   Future<void> _pending = Future.value();
   AppConfig config = AppConfig();
   final _pendingFiles = <String>{};
+  final _previewable = <String>{};
+  // Preserve card identity between rebuilds (e.g. while copying an image).
+  final _imageCards = Expando<CardRecord>();
+
+  Future<void> _checkPreview(CardRecord card) async {
+    final name = card.file!;
+    if (card.imagePreview &&
+        !_previewable.contains(name) &&
+        await canPreviewImage(attachmentFile(name))) {
+      _previewable.add(name);
+    }
+  }
+
   final _cancelled = <String>{};
   bool pending(CardRecord card) =>
       card.size != null && _pendingFiles.contains(card.file);
@@ -69,6 +82,7 @@ class CardStore {
     final name = card.file!;
     if ((await attachmentFile(name).stat()).size == card.size) {
       _pendingFiles.remove(name);
+      await _checkPreview(card);
     } else {
       _pendingFiles.add(name);
     }
@@ -76,7 +90,15 @@ class CardStore {
 
   List<CardRecord> get records => List.unmodifiable(_records.values);
   List<CardRecord> get cards =>
-      _records.values.where((c) => !c.deleted && !c.expired(clock())).toList()
+      _records.values
+          .where((c) => !c.deleted && !c.expired(clock()))
+          .map(
+            (c) =>
+                c.imagePreview && !pending(c) && _previewable.contains(c.file)
+                ? (_imageCards[c] ??= c.asImage())
+                : c,
+          )
+          .toList()
         ..sort((a, b) {
           final t = b.timestamp.compareTo(a.timestamp);
           return t != 0 ? t : a.id.compareTo(b.id);
@@ -249,8 +271,11 @@ class CardStore {
     return card;
   });
 
-  Future<CardRecord> addImage(List<int> bytes) => _serial(() async {
-    final name = await _putImage(await importImage(bytes));
+  Future<CardRecord> addImage(List<int> bytes) async =>
+      addInlineImage(await importImage(bytes));
+
+  Future<CardRecord> addInlineImage(List<int> bytes) => _serial(() async {
+    final name = await _putImage(bytes);
     final card = CardRecord(
       id: const Uuid().v4(),
       kind: 'image',
@@ -264,10 +289,29 @@ class CardStore {
     return card;
   });
 
+  Future<void> addLargeImage(List<int> bytes, String name) async {
+    final staging = Directory(p.join(directory.path, 'staging'));
+    await staging.create(recursive: true);
+    final temp = File(p.join(staging.path, '${const Uuid().v4()}.tmp'));
+    try {
+      await space.run(directory, bytes.length, (_) => temp.writeAsBytes(bytes));
+      await addAttachment(
+        temp,
+        name: name,
+        staged: true,
+        confirmedSize: bytes.length,
+        imagePreview: true,
+      );
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
+  }
+
   Future<CardRecord> addAttachment(
     File source, {
     String? name,
     int? confirmedSize,
+    bool imagePreview = false,
     bool staged = false,
     double? timestamp,
   }) async {
@@ -308,6 +352,7 @@ class CardStore {
         kind: 'file',
         timestamp: started,
         size: confirmedSize,
+        imagePreview: imagePreview && confirmedSize != null,
         revision: 1,
         writer: deviceId,
         file: file,
@@ -360,6 +405,11 @@ class CardStore {
       }
       if (stopped()) throw StateError('Transfer stopped');
       await _publish(part.data, name, card.size!);
+      // A normal file and an image may share one content-addressed transfer.
+      final preview = _records.values
+          .where((c) => c.file == name && c.imagePreview)
+          .firstOrNull;
+      if (preview != null) await _checkPreview(preview);
       _pendingFiles.remove(name);
       failures.remove(name);
       changes.add(null);
@@ -434,7 +484,7 @@ class CardStore {
 
   Future<String> _putImage(List<int> bytes, [String? expected]) async {
     if (bytes.length > maxImageBytes) {
-      throw const FormatException('Image exceeds 20 MB');
+      throw const FormatException('Invalid inline image size');
     }
     final name = '${sha256.convert(bytes)}.${imageExtension(bytes)}';
     if (expected != null && name != expected) {
@@ -516,6 +566,7 @@ class CardStore {
     final live = cards;
     final used = live.map((c) => c.file).toSet();
     _pendingFiles.retainAll(used.nonNulls);
+    _previewable.removeWhere((name) => !used.contains(name));
     failures.removeWhere((name, _) => !_pendingFiles.contains(name));
     final keep = {
       for (final card in live.where(pending))

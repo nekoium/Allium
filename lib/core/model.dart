@@ -4,8 +4,8 @@ import 'dart:math';
 
 const ttlMs = 24 * 60 * 60 * 1000;
 const maxTextLength = 1024 * 1024;
-const maxImageBytes = 20 * 1024 * 1024;
 const maxFileBytes = 20 * 1024 * 1024; // Legacy peers and shared folders.
+const maxImageBytes = maxFileBytes; // Inline image transport only.
 final idPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
 );
@@ -46,6 +46,7 @@ class CardRecord {
     this.image,
     this.file,
     this.size,
+    this.imagePreview = false,
     this.name,
     this.deleted = false,
   });
@@ -53,6 +54,20 @@ class CardRecord {
   final String? text, image, file, name;
   // Only new, large LAN records carry a size. Keep legacy JSON unchanged.
   final int? size;
+  // Large images use the resumable file protocol. Older peers simply save the
+  // original file. Only a local, verified and decodable blob gets image UI.
+  final bool imagePreview;
+  CardRecord asImage() => CardRecord(
+    id: id,
+    kind: 'image',
+    timestamp: timestamp,
+    revision: revision,
+    writer: writer,
+    file: file,
+    name: name,
+    size: size,
+    imagePreview: true,
+  );
   final double timestamp;
   final int revision;
   final bool deleted;
@@ -61,7 +76,7 @@ class CardRecord {
   Map<String, dynamic> toJson() => {
     'schema': 1,
     'id': id,
-    'kind': kind,
+    'kind': imagePreview ? 'file' : kind,
     'timestamp': timestamp,
     'revision': revision,
     'writer': writer,
@@ -70,6 +85,7 @@ class CardRecord {
     if (!deleted && file != null) 'file': file,
     if (!deleted && name != null) 'name': name,
     if (!deleted && size != null) 'size': size,
+    if (!deleted && imagePreview) 'imagePreview': true,
     'deleted': deleted,
   };
   String get canonical => jsonEncode(toJson());
@@ -124,6 +140,7 @@ class CardRecord {
       image: !deleted && kind == 'image' ? image as String : null,
       file: !deleted && kind == 'file' ? file as String : null,
       size: size as int?,
+      imagePreview: size != null && value['imagePreview'] == true,
       name: !deleted && kind == 'file' ? name as String : null,
       deleted: deleted,
     );
@@ -144,6 +161,7 @@ class CardRecord {
     image: (deleted ?? this.deleted) ? null : image,
     file: (deleted ?? this.deleted) ? null : file,
     size: (deleted ?? this.deleted) ? null : size,
+    imagePreview: imagePreview,
     name: (deleted ?? this.deleted) ? null : name,
     deleted: deleted ?? this.deleted,
   );
