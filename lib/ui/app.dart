@@ -372,8 +372,10 @@ class _InboxPageState extends State<InboxPage> {
                 ? () => app.run(() => app.cancelTransfer(card))
                 : null,
             onCopy: card.kind == 'text' || app.platform.isWindows
-                ? () => app.run(() => app.platform.copy(card))
+                ? () => app.copy(card)
                 : null,
+            copying: app.copying == card,
+            copied: app.copied == card,
             onDownload:
                 card.file != null ||
                     (app.platform.isAndroid && card.kind == 'image')

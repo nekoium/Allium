@@ -1,0 +1,48 @@
+name: Copy acceptance
+on:
+  push:
+    branches: [nekoium/fix-allium-31-32]
+permissions:
+  contents: read
+jobs:
+  copy:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    if: github.repository == 'nekoium/Allium'
+    steps:
+      - shell: bash
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: bash
+        run: |
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          mkdir -p .tmp/old evidence
+          git archive ffc1ae8f81d116acefb55ddae255a3286caa31cc lib | tar -xf - -C .tmp/old
+          cp tools/copy/client.dart.in .tmp/client.dart
+      - shell: pwsh
+        run: |
+          ./.tools/flutter/bin/flutter.bat --version
+          ./tools/Bootstrap.ps1 -Flutter "$PWD/.tools/flutter/bin/flutter.bat"
+      - name: Analyze and test
+        shell: pwsh
+        run: |
+          ./.tools/flutter/bin/dart.bat analyze lib test
+          $failed=$LASTEXITCODE
+          ./.tools/flutter/bin/dart.bat format --set-exit-if-changed lib test
+          $failed+=$LASTEXITCODE
+          git diff -- lib test
+          ./.tools/flutter/bin/flutter.bat test --no-pub --reporter expanded
+          if ($failed -or $LASTEXITCODE) {throw 'Checks failed'}
+      - name: Hosted Windows paste
+        if: always() && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: ./tools/copy/check.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && runner.environment == 'github-hosted'
+        with:
+          name: copy-windows
+          path: evidence/
+          retention-days: 14

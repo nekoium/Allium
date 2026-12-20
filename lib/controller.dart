@@ -17,6 +17,34 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
   final CardStore store;
   final PlatformServices platform;
+  CardRecord? copying, copied;
+  int _copyRequest = 0;
+  Timer? _copyReset;
+
+  Future<void> copy(CardRecord card) async {
+    final request = ++_copyRequest;
+    _copyReset?.cancel();
+    copied = null;
+    copying = card;
+    notifyListeners();
+    try {
+      await platform.copy(card);
+      if (_closed || request != _copyRequest) return;
+      copied = card;
+      _copyReset = Timer(const Duration(milliseconds: 1500), () {
+        copied = null;
+        notifyListeners();
+      });
+    } catch (error) {
+      if (!_closed && request == _copyRequest) errors.add(error);
+    } finally {
+      if (!_closed && request == _copyRequest) {
+        copying = null;
+        notifyListeners();
+      }
+    }
+  }
+
   final errors = StreamController<Object>.broadcast();
   late final pairing = PairingService(
     store,
@@ -187,6 +215,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> close() async {
     _closed = true;
+    _copyReset?.cancel();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _notifications.close();
