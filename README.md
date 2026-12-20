@@ -51,6 +51,7 @@ Over **LAN or Tailscale**, Allium **0.2.2 or later on both devices** can send or
 
 - **Resume from verified blocks.** After a disconnect or restart, updated peers reuse the verified part. Allium retries temporary interruptions automatically a limited number of times. If it stops, check the connection or free up space, then select **Retry**. **Cancel** on the receiver discards the partial file.
 - **Keep receiving other cards.** Small cards can arrive while a large file is downloading. The file card shows byte progress and offers Copy, Download, or Share where supported once the whole file is verified.
+- **Send large images the same way.** Paste, drop, share or pick an image above 20 MiB to confirm its size before sending. Allium streams the original as a resumable file and shows an image preview after verification when the local decoder and memory budget allow it. Older file-capable clients receive a file instead of a preview.
 - **Know the limits.** Images and files sent via a shared folder remain limited to **20 MiB per item**. Allium 0.2.1 receives files up to 128 MiB, and earlier file-capable versions receive up to 20 MiB. Unsupported files are skipped for those peers. Older peers restart interrupted downloads from the beginning.
 
 ## Get started

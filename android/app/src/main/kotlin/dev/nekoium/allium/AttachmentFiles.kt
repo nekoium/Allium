@@ -83,7 +83,8 @@ internal class AttachmentFiles(private val activity: MainActivity) {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "Allium-file"
         val image = resolver.getType(uri)?.startsWith("image/") == true
-        val staged = stage(uri, if (image) MAX_FILE_BYTES else null)
+        // Measure the actual staged bytes in Dart before asking to send.
+        val staged = stage(uri, null)
         return mapOf("path" to staged.absolutePath, "name" to name, "image" to image)
     }
 

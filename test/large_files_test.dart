@@ -122,10 +122,9 @@ void main() {
         await Directory('${sender.directory.path}/files').list().length,
         1,
       );
-      await expectLater(
-        platform.importFile(file, 'image.png'),
-        throwsFormatException,
-      );
+      await platform.importFile(file, 'image.png');
+      expect(prompts.last, ('image.png', maxFileBytes + 1));
+      expect(sender.cards, hasLength(1));
       sender.config.mode = 'folder';
       await expectLater(
         platform.importFile(file, 'large.zip'),

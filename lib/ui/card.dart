@@ -232,7 +232,9 @@ class _InboxCardState extends State<InboxCard> {
     },
   );
   Widget _image() {
-    final file = widget.store.imageFile(widget.card.image!);
+    final file = widget.card.file != null
+        ? widget.store.attachmentFile(widget.card.file!)
+        : widget.store.imageFile(widget.card.image!);
     return GestureDetector(
       onTap: () => showDialog<void>(
         context: context,

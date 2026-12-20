@@ -375,7 +375,7 @@ class _InboxPageState extends State<InboxPage> {
                 ? () => app.run(() => app.platform.copy(card))
                 : null,
             onDownload:
-                card.kind == 'file' ||
+                card.file != null ||
                     (app.platform.isAndroid && card.kind == 'image')
                 ? () => _download(card)
                 : null,
@@ -512,7 +512,6 @@ String userMessage(Object error) {
   const safe = {
     'Cannot open link',
     'Unsupported image',
-    'Image exceeds 20 MiB',
     'Folder files cannot exceed 20 MiB',
     'File size changed',
     'Large files require LAN mode',
@@ -525,6 +524,5 @@ String userMessage(Object error) {
     'Device key changed',
     'LAN pairing is unavailable',
   };
-  if (reason == 'Image exceeds 20 MB') return 'Image exceeds 20 MiB';
   return safe.contains(reason) ? reason! : 'Something went wrong. Try again.';
 }

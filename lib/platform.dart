@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'core/image_import.dart';
 import 'core/model.dart';
 import 'core/notifications.dart';
 import 'core/store.dart';
@@ -226,43 +227,77 @@ class PlatformServices with WindowListener, TrayListener {
   }) async {
     final started = timestamp ?? store.clock();
     final length = await file.length();
-    if (image ||
+    final isImage =
+        image ||
         RegExp(
           r'\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?|ico)$',
           caseSensitive: false,
-        ).hasMatch(name)) {
+        ).hasMatch(name);
+    if (!await _approve(name, length)) return;
+    if (isImage && length <= maxFileBytes) {
       try {
-        if (length > maxImageBytes) {
-          throw const FormatException('Image exceeds 20 MiB');
-        }
         final input = await file.open();
         final bytes = await input.read(length + 1).whenComplete(input.close);
         if (bytes.length != length) {
           throw const FormatException('Image size changed');
         }
-        await store.addImage(bytes);
+        await _normalizeImage(bytes, name);
         return;
       } on FormatException catch (error) {
         if (error.message != 'Unsupported image') rethrow;
       }
     }
-    if (length > maxFileBytes) {
-      if (store.config.mode != 'lan') {
-        throw const FormatException('Folder files cannot exceed 20 MiB');
-      }
-      final answer = _dialogs.then(
-        (_) async => await confirmLarge?.call(name, length) ?? false,
-      );
-      _dialogs = answer.then<void>((_) {}, onError: (Object _) {});
-      if (!await answer) return;
-    }
     await store.addAttachment(
       file,
+      imagePreview: isImage,
       name: name,
       timestamp: started,
       confirmedSize: length > maxFileBytes ? length : null,
       staged: staged,
     );
+  }
+
+  Future<bool> _approve(String name, int length) async {
+    if (length <= maxFileBytes) return true;
+    if (store.config.mode != 'lan') {
+      throw const FormatException('Folder files cannot exceed 20 MiB');
+    }
+    final answer = _dialogs.then(
+      (_) async => await confirmLarge?.call(name, length) ?? false,
+    );
+    _dialogs = answer.then<void>((_) {}, onError: (Object _) {});
+    return answer;
+  }
+
+  Future<void> _normalizeImage(Uint8List bytes, String name) async {
+    final normalized = await importImage(bytes);
+    if (normalized.length <= maxFileBytes) {
+      await store.addInlineImage(normalized);
+      return;
+    }
+    // Even a smaller BMP can expand past the threshold during conversion.
+    final png = p.setExtension(name, '.png');
+    if (await _approve(png, normalized.length)) {
+      await store.addLargeImage(normalized, png);
+    }
+  }
+
+  Future<void> importClipboardImage(Uint8List bytes) async {
+    if (bytes.length <= maxFileBytes) {
+      await _normalizeImage(bytes, 'Clipboard image');
+      return;
+    }
+    var name = 'Clipboard image';
+    try {
+      name = '$name.${imageExtension(bytes)}';
+    } on FormatException {
+      // Windows supplies a BMP. Other platform codecs can still preview
+      // formats outside the inline transport whitelist without transcoding.
+      if (bytes[0] == 0x42 && bytes[1] == 0x4d) name = '$name.bmp';
+    }
+    if (await _approve(name, bytes.length)) {
+      await store.addLargeImage(bytes, name);
+    }
   }
 
   Future<void> paste() async {
@@ -279,7 +314,7 @@ class PlatformServices with WindowListener, TrayListener {
     }
     final image = await Pasteboard.image;
     if (image != null && image.isNotEmpty) {
-      await store.addImage(image);
+      await importClipboardImage(image);
       return;
     }
     final text = await Clipboard.getData(Clipboard.kTextPlain);
