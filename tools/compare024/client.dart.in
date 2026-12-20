@@ -1,0 +1,120 @@
+// CI-only entrypoint. Runner scripts build this as an actual debug client,
+// once with the base Dart tree and once with this branch. Never packaged.
+import "dart:io";
+import "dart:typed_data";
+import "dart:ui" as ui;
+import "package:allium/controller.dart";
+import "package:allium/core/store.dart";
+import "package:allium/core/model.dart";
+import "package:allium/core/sync.dart";
+import "package:allium/platform.dart";
+import "package:allium/ui/app.dart";
+import "package:allium/ui/theme.dart";
+import "package:flutter/rendering.dart";
+import "package:flutter/services.dart";
+import "package:material_ui/material_ui.dart";
+import "package:path_provider/path_provider.dart";
+import "package:uuid/uuid.dart";
+import "package:window_manager/window_manager.dart";
+
+const baseline = bool.fromEnvironment("BASELINE");
+const total = 3221225472;
+const longName = "Riverwalk-guided-route-Saturday-morning-revised-v3.pdf";
+final boundary = GlobalKey();
+final android = Platform.isAndroid;
+Future<void> wait([int ms = 350]) => Future.delayed(Duration(milliseconds: ms));
+
+class SamplePlatform extends PlatformServices {
+  SamplePlatform(super.store);
+  @override
+  Future<void> copy(CardRecord card) async { await wait(10); }
+}
+Element? find(bool Function(Widget) matches) {
+  Element? result;
+  void visit(Element e) {
+    if (result != null) return;
+    if (matches(e.widget)) {
+      result = e;
+    } else {
+      e.visitChildren(visit);
+    }
+  }
+  visit(boundary.currentContext! as Element);
+  return result;
+}
+
+void press(String label) {
+  final element = find((w) => w is IconButton && w.tooltip == label ||
+    w is ButtonStyleButton && w.child is Text && (w.child as Text).data == label);
+  final w = element?.widget;
+  if (w is IconButton) { w.onPressed!(); return; }
+  if (w is ButtonStyleButton) { w.onPressed!(); return; }
+  throw StateError("Missing action: $label");
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (!android) {
+    await windowManager.ensureInitialized();
+    await windowManager.setAsFrameless();
+  }
+  final root = android ? await getApplicationSupportDirectory() : Directory(".tmp/profile").absolute;
+  final output = Directory("${root.path}/shots");
+  await output.create(recursive:true);
+  final report = File("${output.path}/results.txt");
+  void log(String message) => report.writeAsStringSync("$message\n",mode:FileMode.append);
+  FlutterError.onError = (details) {
+    log("FRAME_ERROR");
+    FlutterError.presentError(details);
+  };
+  try {
+    final store = CardStore(Directory("${root.path}/Allium"),const Uuid().v4(),clock:()=>DateTime(2026,12,1,9,15).millisecondsSinceEpoch.toDouble());
+    await store.open();
+    final platform = SamplePlatform(store);
+    final app = AppController(store,platform);
+    await store.addText('Meet at the trailhead at 9:30.');
+    final size = android ? const Size(360,800) : const Size(380,548);
+    if (!android) await windowManager.setSize(size);
+    final scale=1.0;
+    final prefix=android?'android':'windows';
+        Future<void> shot(String scene) async {
+          await wait();
+          final render = boundary.currentContext!.findRenderObject() as RenderRepaintBoundary;
+          // This ratio controls PNG rendering; scale controls text only.
+          // Windows 1x fails release acceptance. See docs/VALIDATION.md.
+          final image = await render.toImage(pixelRatio:3);
+          final bytes = (await image.toByteData(format:ui.ImageByteFormat.png))!;
+          await File("${output.path}/$prefix-$scene.png").writeAsBytes(bytes.buffer.asUint8List());
+          log("$prefix $scene ${render.size} ratio=3 physical=${image.width}x${image.height}");
+          image.dispose();
+        }
+        Future<void> show() async {
+          runApp(const SizedBox());
+          await wait(120);
+          runApp(Align(alignment:Alignment.topLeft,child:SizedBox.fromSize(size:size,
+            child:RepaintBoundary(key:boundary,child:MaterialApp(
+              debugShowCheckedModeBanner:false,theme:alliumTheme(),
+              builder:(c,w)=>MediaQuery(data:MediaQuery.of(c).copyWith(
+                size:size,textScaler:TextScaler.linear(scale),padding:EdgeInsets.zero,
+                viewPadding:EdgeInsets.zero,viewInsets:EdgeInsets.zero),child:w!),
+              home:InboxPage(controller:app))))));
+          await wait(450);
+        }
+
+    await show();
+    press('Copy');
+    await shot('copy');
+    await wait(1700);
+    final file = File('${root.path}/Trail map.bmp');
+    final bytes=ByteData(54+4096*2048*3);
+    void set(int offset,int n)=>bytes.setUint32(offset,n,Endian.little);
+    set(0,0x4d42); set(2,bytes.lengthInBytes); set(10,54); set(14,40); set(18,4096); set(22,2048); set(26,0x00180001);
+    await file.writeAsBytes(bytes.buffer.asUint8List());
+    app.run(()=>platform.importFile(file,'Trail map.bmp'));
+    await wait(250);
+    await shot('image');
+    log('DONE');
+  } catch (_) { log('ERROR'); }
+  await File('${output.path}/finished').writeAsString('done');
+  if (!android) exit(0);
+}

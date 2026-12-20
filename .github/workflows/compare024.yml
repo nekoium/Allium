@@ -1,0 +1,78 @@
+name: Isolated release comparisons 024
+on:
+  push:
+    branches: [nekoium/notes-024-capture]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+        scene: [before, after]
+    steps:
+      - shell: bash
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: runner.os == 'Linux'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 25
+      - shell: bash
+        run: |
+          set -eu
+          mkdir .tmp evidence
+          cp tools/compare024/client.dart.in .tmp/client.dart
+          ref=$(git rev-parse HEAD^)
+          if [ '${{ matrix.scene }}' = before ]; then
+            ref=3b338a0b048872ba69927888cdc286454973fab4
+            test "$(git rev-parse 'v0.2.3^{}')" = "$ref"
+            git restore --source="$ref" -- lib windows android assets pubspec.yaml pubspec.lock
+          fi
+          git diff --exit-code "$ref" -- lib windows android assets pubspec.yaml pubspec.lock
+          echo "$ref" | tee evidence/source.txt
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $flutter = "$PWD/.tools/flutter/bin/flutter.bat"
+          & $flutter --version
+          ./tools/Bootstrap.ps1 -Flutter $flutter
+          if ('${{ matrix.scene }}' -eq 'after') {
+            & ./.tools/flutter/bin/dart.bat analyze lib test
+            if ($LASTEXITCODE) {throw 'analysis'}
+            & ./.tools/flutter/bin/dart.bat format --output=none --set-exit-if-changed lib test
+            if ($LASTEXITCODE) {throw 'format'}
+            & $flutter test --no-pub --reporter expanded
+            if ($LASTEXITCODE) {throw 'tests'}
+          }
+          & $flutter build windows --debug --no-pub -t .tmp/client.dart
+          if ($LASTEXITCODE) {throw 'debug build'}
+          $info = [Diagnostics.ProcessStartInfo]::new("$PWD/build/windows/x64/runner/Debug/allium.exe", '--startup')
+          $info.UseShellExecute = $false
+          $info.CreateNoWindow = $true
+          $info.WindowStyle = 'Hidden'
+          $p = [Diagnostics.Process]::Start($info)
+          if (!$p.WaitForExit(90000)) {throw 'timeout'}
+          Copy-Item -Recurse .tmp/profile/shots evidence/windows
+          $lines = Get-Content evidence/windows/results.txt
+          $lines
+          if ($p.ExitCode -or ($lines -match 'ERROR') -or ($lines -match 'ratio=3 physical=1140x1644').Count -ne 2) {throw 'bad frames'}
+      - if: runner.os == 'Linux'
+        run: bash tools/compare024/android.sh false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && runner.environment == 'github-hosted'
+        with:
+          name: ${{ runner.os }}-${{ matrix.scene }}
+          path: |
+            evidence/source.txt
+            evidence/*/results.txt
+            evidence/*/*.png
+          retention-days: 7
