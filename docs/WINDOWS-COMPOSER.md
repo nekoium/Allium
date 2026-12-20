@@ -26,7 +26,7 @@ three reported failures in an already mouse-focused Windows composer. Baseline
 Enter, deletion and caret tests passed when directly focusing the field, and a
 background native baseline probe also accepted Enter, Backspace and Left.
 No post-`v0.1.0` commit causing those directly-focused failures was established.
-The updated installation needs Aria's reproduction/acceptance check; do not
+The updated installation needs the tester's reproduction/acceptance check; do not
 represent the full reported regression as conclusively diagnosed.
 
 ## Regression checks

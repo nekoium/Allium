@@ -18,7 +18,7 @@
 - UDP discovery 9528; HTTP defaults to 9527 and falls back to an available port.
 - No Port field, Key button or manual Peers form; brief labels and Plum & Lilac style.
 - Android SDK 37 / target 36 / min 29 / Java 25; no remote push or publication.
-- Run this work locally, yourself; install only on QV780N5H8U.
+- Run this work locally, yourself; install only on the designated test phone.
 
 ## Review Focus
 
@@ -66,6 +66,6 @@ Files: `docs/VALIDATION.md`; ignored `.tmp/` for evidence.
 - [ ] Run formatting, `dart analyze`, `flutter test --no-pub` and focused network tests.
 - [ ] Run `flutter clean` and Bootstrap; verify generated Android JNI registrants.
 - [ ] Build Windows release and Android debug; check running Scoop paths without overwriting installations.
-- [ ] Install APK with `adb -s QV780N5H8U install -r`, launch, verify process survival and clean filtered logcat.
+- [ ] Install APK with `adb -s <serial> install -r`, launch, verify process survival and clean filtered logcat.
 - [ ] Launch trial Windows build; capture available native screenshots and exercise live discovery/pairing if network permits.
 - [ ] Document exact paths, results and remaining physical-camera/network limitations; review diff and commit this branch without pushing.
