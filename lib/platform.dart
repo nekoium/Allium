@@ -28,7 +28,6 @@ class PlatformServices with WindowListener, TrayListener {
   bool get canShare => isAndroid;
   final errors = StreamController<Object>.broadcast();
   final events = StreamController<String>.broadcast();
-  DateTime _keepVisibleUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool pairingPrompt = false;
   bool modal = false;
   Future<bool> Function(String, int)? confirmLarge;
@@ -56,8 +55,7 @@ class PlatformServices with WindowListener, TrayListener {
       if (call.method == 'backgroundChanged') {
         events.add('systemChanged');
       } else if (call.method == 'activated') {
-        _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
-        if (Platform.isWindows) await show();
+        // The Windows runner already restored the window before notifying us.
         events.add(call.arguments as String? ?? 'open');
       } else if (call.method == 'showWindow') {
         await show();
@@ -508,19 +506,13 @@ class PlatformServices with WindowListener, TrayListener {
   SyncFolder folder(String path) => Platform.isAndroid
       ? AndroidSyncFolder(path)
       : DirectorySyncFolder(Directory(path));
-  Future<void> show() async {
-    _keepVisibleUntil = DateTime.now().add(const Duration(seconds: 2));
-    if (await windowManager.isMinimized()) await windowManager.restore();
-    await windowManager.show();
-    await windowManager.focus();
-  }
+
+  // Each request runs in one native UI-thread turn, including the foreground
+  // check. A queued blur must not hide a window that has since reactivated.
+  Future<void> show() => native.invokeMethod<void>('showFloatingWindow');
 
   Future<void> toggle() async {
-    if (await windowManager.isVisible()) {
-      await windowManager.hide();
-    } else {
-      await show();
-    }
+    if (!modal) await native.invokeMethod<void>('toggleFloatingWindow');
   }
 
   @override
@@ -530,8 +522,8 @@ class PlatformServices with WindowListener, TrayListener {
 
   @override
   void onWindowBlur() {
-    if (!modal && !pairingPrompt && DateTime.now().isAfter(_keepVisibleUntil)) {
-      unawaited(windowManager.hide());
+    if (!modal && !pairingPrompt) {
+      unawaited(native.invokeMethod<void>('hideIfExternal'));
     }
   }
 

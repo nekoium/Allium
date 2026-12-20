@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <flutter/standard_method_codec.h>
+#include "floating_window.h"
 #include "resource.h"
 #include "utils.h"
 
@@ -20,6 +21,8 @@ constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Ru
 constexpr wchar_t kApprovedKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 constexpr wchar_t kStartupName[] = L"Allium";
+
+using allium::WindowRequest;
 
 std::wstring ToggleShortcut() {
   std::wstring shortcut;
@@ -216,7 +219,16 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "dev.nekoium.allium/files",
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() == "registerHotkey") {
+    if (call.method_name() == "showFloatingWindow") {
+      UpdateFloatingWindow(GetHandle(), WindowRequest::Show);
+      result->Success();
+    } else if (call.method_name() == "toggleFloatingWindow") {
+      UpdateFloatingWindow(GetHandle(), WindowRequest::Toggle);
+      result->Success();
+    } else if (call.method_name() == "hideIfExternal") {
+      UpdateFloatingWindow(GetHandle(), WindowRequest::Blur);
+      result->Success();
+    } else if (call.method_name() == "registerHotkey") {
       if (!hotkey_registered_) {
         hotkey_registered_ = RegisterHotKey(GetHandle(), kToggleHotkey,
             kToggleModifiers | MOD_NOREPEAT, kToggleKey);
@@ -396,8 +408,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Handle our activation and balloon click before tray_manager consumes its message.
   if (message == kAlliumActivateMessage ||
       (message == kTrayMessage && wparam == kTrayId && lparam == NIN_BALLOONUSERCLICK)) {
-    ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
-    SetForegroundWindow(hwnd);
+    UpdateFloatingWindow(hwnd, WindowRequest::Show);
     if (message == kAlliumActivateMessage && !native_ready_) {
       activation_pending_ = true;
     } else if (native_channel_) {
