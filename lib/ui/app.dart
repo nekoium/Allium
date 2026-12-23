@@ -48,7 +48,9 @@ class _InboxPageState extends State<InboxPage> {
     errors = app.errors.stream.listen(_error);
     query.addListener(_refresh);
     if (app.platform.isMac) {
-      app.platform.inboxCanBlur = () => mounted && _current && !_editing;
+      app.platform.inboxCanBlur = () =>
+          mounted && _current && !_editing && !(_suspended && _wasEditing);
+      FocusManager.instance.addListener(_rememberEditor);
       FocusManager.instance.addEarlyKeyEventHandler(_macKey);
     } else {
       HardwareKeyboard.instance.addHandler(_key);
@@ -168,6 +170,18 @@ class _InboxPageState extends State<InboxPage> {
       ?.findAncestorWidgetOfExactType<EditableText>();
   bool get _editing => searchFocus.hasFocus || _editor != null;
 
+  // Desktop Flutter temporarily moves focus to the root scope on app
+  // deactivation, before AppKit asks whether this panel should hide. Keep the
+  // previous intent until Flutter restores focus; normal focus changes count.
+  bool _wasEditing = false;
+  bool get _suspended =>
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed &&
+      FocusManager.instance.primaryFocus == FocusManager.instance.rootScope;
+
+  void _rememberEditor() {
+    if (!_suspended) _wasEditing = _editing;
+  }
+
   Future<void> _paste() =>
       app.run(() => app.platform.createCard(app.platform.paste));
 
@@ -228,6 +242,7 @@ class _InboxPageState extends State<InboxPage> {
   @override
   void dispose() {
     if (app.platform.isMac) {
+      FocusManager.instance.removeListener(_rememberEditor);
       FocusManager.instance.removeEarlyKeyEventHandler(_macKey);
       app.platform.inboxCanBlur = null;
     } else {
@@ -418,6 +433,7 @@ class _InboxPageState extends State<InboxPage> {
             card: card,
             store: app.store,
             previews: previews,
+            focusSuspended: app.platform.isMac ? () => _suspended : null,
             index: index,
             onError: _error,
             progress: card.size == null ? null : app.progress(card.file!),

@@ -59,6 +59,7 @@ class InboxCard extends StatefulWidget {
     required this.card,
     required this.store,
     this.previews,
+    this.focusSuspended,
     this.onCopy,
     this.copying = false,
     this.copied = false,
@@ -83,6 +84,7 @@ class InboxCard extends StatefulWidget {
   final int? progress;
   final VoidCallback onDelete;
   final Future<void> Function(String) onEdit;
+  final bool Function()? focusSuspended;
   final void Function(Object) onError;
   @override
   State<InboxCard> createState() => _InboxCardState();
@@ -103,7 +105,9 @@ class _InboxCardState extends State<InboxCard> {
   }
 
   void _blur() {
-    if (!focus.hasFocus && editing) unawaited(commit());
+    if (!focus.hasFocus && editing && widget.focusSuspended?.call() != true) {
+      unawaited(commit());
+    }
   }
 
   Future<void> commit() async {

@@ -110,6 +110,50 @@ void main() {
     },
   );
 
+  testWidgets('Mac suspension preserves search and draft, not idle focus', (
+    tester,
+  ) async {
+    await tester.runAsync(() => app.store.addText('Fixture note'));
+    await mount(tester);
+    final fields = find.byType(TextField);
+    final binding = tester.binding;
+    // Exercise Flutter focus suspension without starting real disk scans in
+    // the fake-async widget clock on each resume.
+    binding.removeObserver(app);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+    Future<void> suspend({required bool idle}) async {
+      final manager = FocusManager.instance;
+      manager.listenToApplicationLifecycleChangesIfSupported();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final suspended = manager.primaryFocus == manager.rootScope;
+      final canHide = mac.canHideOnBlur;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(suspended, isTrue);
+      expect(canHide, idle);
+      await tester.pumpAndSettle();
+    }
+
+    await suspend(idle: true);
+    await tester.enterText(fields, 'Fixture');
+    await tester.pump();
+    await suspend(idle: false);
+    expect(tester.widget<TextField>(fields).controller!.text, 'Fixture');
+    await tester.tap(find.text('Fixture note', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.enterText(fields.last, 'Fixture draft');
+    await tester.pump();
+    await suspend(idle: false);
+    expect(fields, findsNWidgets(2));
+    expect(
+      tester.widget<TextField>(fields.last).controller!.text,
+      'Fixture draft',
+    );
+    expect(app.store.cards.single.text, 'Fixture note');
+    expect(tester.widget<TextField>(fields.last).focusNode!.hasFocus, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('pairing, native panels and modal routes own blur and Escape', (
     tester,
   ) async {
