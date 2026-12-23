@@ -12,6 +12,8 @@ class _WindowsPlatform extends PlatformServices {
 
   @override
   bool get isWindows => true;
+  @override
+  bool get isMac => false;
 
   @override
   int clipboardSequence() => 123;

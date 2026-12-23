@@ -30,6 +30,9 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  # CocoaPods lets the iOS picker omit unused camera/media dependencies.
+  config:
+    enable-swift-package-manager: false
   uses-material-design: true
   assets:
     - assets/allium.svg

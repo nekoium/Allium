@@ -51,10 +51,12 @@ class _SettingsPageState extends State<SettingsPage>
 
   void _refresh() {
     if (app.platform.isWindows) unawaited(app.run(_readStartup));
-    if (app.platform.isAndroid) unawaited(app.run(_readAndroid));
+    if (app.platform.isAndroid || app.platform.isApple) {
+      unawaited(app.run(_readSystem));
+    }
   }
 
-  Future<void> _readAndroid() async {
+  Future<void> _readSystem() async {
     final request = ++revision;
     final value = await app.platform.systemState();
     if (mounted && request == revision) setState(() => system = value);
@@ -78,7 +80,7 @@ class _SettingsPageState extends State<SettingsPage>
     setState(() => app.store.config.chooseBackgroundSync(value));
     await app.store.saveConfig();
     await app.platform.updateBackgroundSync();
-    if (mounted) await _readAndroid();
+    if (mounted) await _readSystem();
   }
 
   Future<void> _readStartup() async {
@@ -183,7 +185,11 @@ class _SettingsPageState extends State<SettingsPage>
   @override
   Widget build(BuildContext context) {
     final config = app.store.config;
-    final denied = app.platform.isAndroid && system?['notifications'] == false;
+    final apple = app.platform.isApple;
+    final denied =
+        (app.platform.isAndroid && system?['notifications'] == false) ||
+        (apple && system?['denied'] == true);
+    final loading = (app.platform.isAndroid || apple) && system == null;
     final restricted = system?['restricted'] == true;
     final stopped =
         config.hasActiveSync &&
@@ -209,8 +215,9 @@ class _SettingsPageState extends State<SettingsPage>
               value:
                   config.notifications &&
                   !denied &&
-                  (!app.platform.isAndroid || system != null),
-              onChanged: denied || (app.platform.isAndroid && system == null)
+                  !loading &&
+                  (!apple || system?['notifications'] == true),
+              onChanged: denied || loading
                   ? null
                   : (value) {
                       config.notifications = value;
@@ -225,7 +232,12 @@ class _SettingsPageState extends State<SettingsPage>
           ],
         ),
         if (denied)
-          _blocked('Notifications disabled by Android', 'notifications'),
+          _blocked(
+            apple
+                ? 'Notifications disabled'
+                : 'Notifications disabled by Android',
+            'notifications',
+          ),
         if (app.platform.isAndroid) ...[
           Row(
             children: [
@@ -286,7 +298,7 @@ class _SettingsPageState extends State<SettingsPage>
           child: SegmentedButton<String>(
             style: ButtonStyle(
               minimumSize: WidgetStatePropertyAll(
-                Size(0, app.platform.isAndroid ? 48 : 40),
+                Size(0, app.platform.isAndroid || app.platform.isIOS ? 48 : 40),
               ),
             ),
             segments: const [
@@ -411,7 +423,7 @@ class _SettingsPageState extends State<SettingsPage>
           const SizedBox(height: 12),
           _label(
             'Peers',
-            Platform.isAndroid
+            Platform.isAndroid || Platform.isIOS
                 ? IconButton(
                     tooltip: 'Scan QR',
                     onPressed: pairing.busy ? null : _scan,

@@ -100,6 +100,7 @@ Windows can keep syncing in the tray. Android separates dismissible **Notificati
 ## Documentation
 
 - [Product and interaction design](docs/DESIGN.md) · [Interactive UI prototype](docs/ui-preview.html) · [Windows composer](docs/WINDOWS-COMPOSER.md)
+- [iOS and macOS source builds and validation](docs/APPLE.md)
 - [Architecture and storage](docs/ARCHITECTURE.md) · [Implementation plan](docs/IMPLEMENTATION-PLAN.md) · [Validation results](docs/VALIDATION.md) · [Icon design](docs/ICON-DESIGN.md)
 
 <details>

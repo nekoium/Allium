@@ -99,6 +99,16 @@ void main() {
     (tester) async {
       app = AppController(store, PlatformServices(store));
       await tester.pumpWidget(AlliumApp(controller: app));
+      if (app.platform.isApple) {
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(native, (call) async {
+          if (call.method == 'systemState') {
+            return {'notifications': true, 'denied': false};
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      }
       expect(find.text('Allium'), findsOneWidget);
       expect(find.byTooltip('Paste'), findsOneWidget);
       expect(find.byTooltip('Attach'), findsOneWidget);

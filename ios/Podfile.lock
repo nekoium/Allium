@@ -1,0 +1,41 @@
+PODS:
+  - file_picker (0.0.1):
+    - Flutter
+  - Flutter (1.0.0)
+  - mobile_scanner (7.0.0):
+    - Flutter
+    - FlutterMacOS
+  - pasteboard (0.0.1):
+    - Flutter
+  - url_launcher_ios (0.0.1):
+    - Flutter
+
+DEPENDENCIES:
+  - file_picker (from `.symlinks/plugins/file_picker/ios`)
+  - Flutter (from `Flutter`)
+  - mobile_scanner (from `.symlinks/plugins/mobile_scanner/darwin`)
+  - pasteboard (from `.symlinks/plugins/pasteboard/ios`)
+  - url_launcher_ios (from `.symlinks/plugins/url_launcher_ios/ios`)
+
+EXTERNAL SOURCES:
+  file_picker:
+    :path: ".symlinks/plugins/file_picker/ios"
+  Flutter:
+    :path: Flutter
+  mobile_scanner:
+    :path: ".symlinks/plugins/mobile_scanner/darwin"
+  pasteboard:
+    :path: ".symlinks/plugins/pasteboard/ios"
+  url_launcher_ios:
+    :path: ".symlinks/plugins/url_launcher_ios/ios"
+
+SPEC CHECKSUMS:
+  file_picker: 9e4c55a49b5bec4a3cc3c01410ce11348811c551
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  mobile_scanner: 77265f3dc8d580810e91849d4a0811a90467ed5e
+  pasteboard: 982969ebaa7c78af3e6cc7761e8f5e77565d9ce0
+  url_launcher_ios: bb13df5870e8c4234ca12609d04010a21be43dfa
+
+PODFILE CHECKSUM: d85f6c717555595bdf1b8a34fcf700cfdb679e11
+
+COCOAPODS: 1.16.2

@@ -143,24 +143,34 @@ class _InboxPageState extends State<InboxPage> {
 
   Future<void> _download(CardRecord card) => app.run(() async {
     final path = await app.platform.download(card);
+    if (app.platform.isIOS) {
+      if (path.isNotEmpty) _notice('Saved to Files');
+      return;
+    }
     _notice(
       'Saved to Downloads',
       action: SnackBarAction(
-        label: app.platform.isWindows ? 'Open folder' : 'Open',
+        label: app.platform.isWindows || app.platform.isMac
+            ? 'Open folder'
+            : 'Open',
         onPressed: () => app.run(() => app.platform.openDownload(path)),
       ),
     );
   });
 
   bool _key(KeyEvent event) {
-    if (!Platform.isWindows || event is! KeyDownEvent) return false;
+    if ((!Platform.isWindows && !Platform.isMacOS) || event is! KeyDownEvent) {
+      return false;
+    }
     if (ModalRoute.of(context)?.isCurrent == false) return false;
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    if (Platform.isWindows && event.logicalKey == LogicalKeyboardKey.escape) {
       unawaited(windowManager.hide());
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyV &&
-        HardwareKeyboard.instance.isControlPressed &&
+        (Platform.isMacOS
+            ? HardwareKeyboard.instance.isMetaPressed
+            : HardwareKeyboard.instance.isControlPressed) &&
         FocusManager.instance.primaryFocus?.context
                 ?.findAncestorWidgetOfExactType<EditableText>() ==
             null &&
@@ -273,7 +283,7 @@ class _InboxPageState extends State<InboxPage> {
                 // Only the editor should receive focus, not its key-handler wrapper.
                 canRequestFocus: false,
                 onKeyEvent: (_, event) {
-                  if (Platform.isWindows &&
+                  if ((Platform.isWindows || Platform.isMacOS) &&
                       event is KeyDownEvent &&
                       event.logicalKey == LogicalKeyboardKey.enter &&
                       !HardwareKeyboard.instance.isShiftPressed &&
@@ -374,14 +384,18 @@ class _InboxPageState extends State<InboxPage> {
             onCancel: app.store.pending(card) && app.store.config.mode == 'lan'
                 ? () => app.run(() => app.cancelTransfer(card))
                 : null,
-            onCopy: card.kind == 'text' || app.platform.isWindows
+            onCopy:
+                card.kind == 'text' ||
+                    app.platform.isWindows ||
+                    app.platform.isMac
                 ? () => app.copy(card)
                 : null,
             copying: app.copying == card,
             copied: app.copied == card,
             onDownload:
                 card.file != null ||
-                    (app.platform.isAndroid && card.kind == 'image')
+                    ((app.platform.isAndroid || app.platform.isApple) &&
+                        card.kind == 'image')
                 ? () => _download(card)
                 : null,
             onShare: app.platform.canShare

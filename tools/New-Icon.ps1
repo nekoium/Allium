@@ -52,6 +52,25 @@ try {
     $g.Dispose()
 }
 
+# Use the same master for Apple catalogs. iOS icons must have no alpha channel.
+foreach ($platform in @('ios', 'macos')) {
+    $catalog = Join-Path $RepoRoot "$platform/Runner/Assets.xcassets/AppIcon.appiconset"
+    $manifest = Get-Content (Join-Path $catalog 'Contents.json') -Raw | ConvertFrom-Json
+    foreach ($entry in $manifest.images) {
+        $size = [int]([double]($entry.size.Split('x')[0]) * [int]($entry.scale.TrimEnd('x')))
+        $format = if ($platform -eq 'ios') { 'Format24bppRgb' } else { 'Format32bppArgb' }
+        $icon = New-Object Drawing.Bitmap $size, $size, ([Drawing.Imaging.PixelFormat]$format)
+        $graphics = [Drawing.Graphics]::FromImage($icon)
+        try {
+            if ($platform -eq 'ios') { $graphics.Clear([Drawing.ColorTranslator]::FromHtml('#F8F7FA')) }
+            $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $graphics.DrawImage($bitmap, 0, 0, $size, $size)
+            $icon.Save((Join-Path $catalog $entry.filename), [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $graphics.Dispose(); $icon.Dispose() }
+    }
+}
+
 # 2. Export 256px PNG + multi-resolution Windows ICO (16..256)
 $images = @()
 try {
