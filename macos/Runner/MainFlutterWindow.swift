@@ -65,12 +65,35 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     #endif
   }
 
+  private static func menuBarIcon() -> NSImage {
+    // Draw one petal from assets/allium-black.svg six times around its center.
+    let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+      guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      context.saveGState()
+      defer { context.restoreGState() }
+      context.translateBy(x: rect.midX, y: rect.midY)
+      context.scaleBy(x: rect.width / 256, y: rect.height / 256)
+      context.setFillColor(NSColor.black.cgColor)
+      context.fillEllipse(in: CGRect(x: -22, y: -22, width: 44, height: 44))
+      for _ in 0..<6 {
+        context.move(to: CGPoint(x: 0, y: 35))
+        context.addCurve(to: CGPoint(x: 0, y: 115),
+                         control1: CGPoint(x: 37, y: 63), control2: CGPoint(x: 35, y: 96))
+        context.addCurve(to: CGPoint(x: 0, y: 35),
+                         control1: CGPoint(x: -35, y: 96), control2: CGPoint(x: -37, y: 63))
+        context.fillPath()
+        context.rotate(by: .pi / 3)
+      }
+      return true
+    }
+    icon.isTemplate = true
+    return icon
+  }
+
   private func installMenu() {
     if status != nil { return }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let icon = NSApp.applicationIconImage.copy() as? NSImage
-    icon?.size = NSSize(width: 18, height: 18)
-    item.button?.image = icon
+    item.button?.image = Self.menuBarIcon()
     item.button?.toolTip = "Allium"
     item.button?.target = self
     item.button?.action = #selector(toggleInbox)
