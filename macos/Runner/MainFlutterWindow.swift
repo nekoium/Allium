@@ -2,6 +2,15 @@ import Cocoa
 import Carbon.HIToolbox
 import FlutterMacOS
 
+#if ALLIUM_SMOKE
+private final class EventProbe: NSView {
+  var clicks = 0
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { clicks += 1 }
+  override func mouseUp(with event: NSEvent) {}
+}
+#endif
+
 class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var services: AppleServices!
   private var status: NSStatusItem?
@@ -9,16 +18,31 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var handler: EventHandlerRef?
   private var sharing: NSSharingServicePicker?
 
-  #if ALLIUM_SMOKE
-  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
-    super.order(.out, relativeTo: otherWin)
+  #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
+  private let board = NSPasteboard.withUniqueName()
+  private var testToggles = 0
+  private var hiddenRun: Bool {
+    #if ALLIUM_SMOKE
+    return true
+    #else
+    return ProcessInfo.processInfo.environment["ALLIUM_CHECK_LAUNCH"] == "1"
+    #endif
   }
+  override var canBecomeKey: Bool { !hiddenRun && super.canBecomeKey }
+  override var canBecomeMain: Bool { !hiddenRun && super.canBecomeMain }
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    super.order(hiddenRun ? .out : place, relativeTo: otherWin)
+  }
+  #else
+  private var board: NSPasteboard { .general }
   #endif
 
   override func awakeFromNib() {
-    #if ALLIUM_SMOKE
-    NSApp.setActivationPolicy(.prohibited)
-    NSLog("ALLIUM_HEADLESS")
+    #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
+    if hiddenRun {
+      NSApp.setActivationPolicy(.prohibited)
+      NSLog("ALLIUM_HEADLESS")
+    }
     #endif
     let controller = FlutterViewController()
     contentViewController = controller
@@ -34,9 +58,9 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     }
     registerForDraggedTypes([.fileURL])
     super.awakeFromNib()
-    #if ALLIUM_SMOKE
+    #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
     // Flutter starts its engine on viewWillAppear, which ordering out skips.
-    controller.viewWillAppear()
+    if hiddenRun { controller.viewWillAppear() }
     #endif
   }
 
@@ -50,23 +74,30 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     item.button?.target = self
     item.button?.action = #selector(toggleInbox)
     status = item
+    if installHandler(), RegisterEventHotKey(UInt32(kVK_ANSI_Q), UInt32(controlKey | optionKey),
+        EventHotKeyID(signature: 0x414C4C49, id: 1), GetApplicationEventTarget(), 0, &hotKey) == noErr {
+      item.button?.toolTip = "Allium  ⌃⌥Q"
+    }
+  }
+
+  private func installHandler() -> Bool {
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
       guard let context, let event else { return OSStatus(eventNotHandledErr) }
       var id = EventHotKeyID()
       let error = GetEventParameter(event, EventParamName(kEventParamDirectObject),
         EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-      guard error == noErr, id.signature == 0x414C4C49 else { return OSStatus(eventNotHandledErr) }
+      guard error == noErr, id.signature == 0x414C4C49, id.id == 1 else { return OSStatus(eventNotHandledErr) }
       Unmanaged<MainFlutterWindow>.fromOpaque(context).takeUnretainedValue().toggleInbox()
       return noErr
     }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-    if installed == noErr, RegisterEventHotKey(UInt32(kVK_ANSI_Q), UInt32(controlKey | optionKey),
-        EventHotKeyID(signature: 0x414C4C49, id: 1), GetApplicationEventTarget(), 0, &hotKey) == noErr {
-      item.button?.toolTip = "Allium  ⌃⌥Q"
-    }
+    return installed == noErr
   }
 
   deinit {
+    #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
+    board.releaseGlobally()
+    #endif
     if let handler { RemoveEventHandler(handler) }
     if let hotKey { UnregisterEventHotKey(hotKey) }
     if let status { NSStatusBar.system.removeStatusItem(status) }
@@ -74,6 +105,9 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
 
   @objc private func toggleInbox() {
     guard attachedSheet == nil else { return }
+    #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
+    if hiddenRun { testToggles += 1; orderOut(nil); return }
+    #endif
     if isKeyWindow && isVisible { orderOut(nil) } else {
       NSApp.activate(ignoringOtherApps: true)
       makeKeyAndOrderFront(nil)
@@ -90,7 +124,11 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    let files = paths(sender.draggingPasteboard)
+    importDrop(sender.draggingPasteboard)
+  }
+
+  private func importDrop(_ source: NSPasteboard) -> Bool {
+    let files = paths(source)
     if files.isEmpty { return false }
     services.channel.invokeMethod("droppedFiles", arguments: files)
     return true
@@ -99,7 +137,55 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "deviceName": result(Host.current().localizedName ?? "Mac")
-    case "initImports": installMenu(); result(nil)
+    case "initImports":
+      #if !ALLIUM_SMOKE && !ALLIUM_ACCEPTANCE
+      installMenu()
+      #endif
+      result(nil)
+    #if ALLIUM_ACCEPTANCE
+    case "acceptanceCheck":
+      guard Bundle.main.bundleIdentifier?.hasPrefix("dev.nekoium.allium.acceptance.") == true,
+            !hiddenRun || (!isVisible && !isKeyWindow) else { result(AppleServices.failure("profile")); return }
+      result(hiddenRun)
+    #endif
+    #if ALLIUM_SMOKE
+    case "smokeReady": result(hiddenRun && !isVisible && !isKeyWindow)
+    case "smokeEvents":
+      let previous = frame
+      setContentSize(NSSize(width: 434, height: 600))
+      guard frame != previous, !isVisible, !isKeyWindow, installHandler(),
+            let path = call.arguments as? String else { result(AppleServices.failure("window")); return }
+      setFrame(previous, display: false)
+      let probe = EventProbe(frame: NSRect(x: 10, y: 10, width: 32, height: 32))
+      contentView?.addSubview(probe)
+      defer { probe.removeFromSuperview() }
+      for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+        guard let mouse = NSEvent.mouseEvent(with: kind, location: probe.convert(NSPoint(x: 4, y: 4), to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else {
+          result(AppleServices.failure("mouse")); return
+        }
+        sendEvent(mouse)
+      }
+      guard probe.clicks == 1, !isVisible, !isKeyWindow else { result(AppleServices.failure("click")); return }
+      var event: EventRef?
+      var token = EventHotKeyID(signature: 0x414C4C49, id: 1)
+      guard CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                        GetCurrentEventTime(), 0, &event) == noErr, let event else {
+        result(AppleServices.failure("event")); return
+      }
+      defer { ReleaseEvent(event) }
+      let drop = NSPasteboard.withUniqueName()
+      defer { drop.releaseGlobally() }
+      guard SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              MemoryLayout<EventHotKeyID>.size, &token) == noErr,
+            SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr,
+            testToggles == 1, !isVisible, !isKeyWindow, !importDrop(drop),
+            drop.writeObjects([URL(fileURLWithPath: path) as NSURL]), importDrop(drop) else {
+        result(AppleServices.failure("events")); return
+      }
+      result("ALLIUM_WINDOW_OK hidden resize mouse Carbon-local drop-board")
+    #endif
     case "openSettings":
       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
       result(nil)
@@ -112,10 +198,9 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         guard response == .OK, let url = panel.url else { result(nil); return }
         self.services.select(url, result: result)
       }
-    case "clipboardFiles": result(paths(.general))
-    case "clipboardSequence": result(NSPasteboard.general.changeCount)
+    case "clipboardFiles": result(paths(board))
+    case "clipboardSequence": result(board.changeCount)
     case "copyFile":
-      let board = NSPasteboard.general
       guard let args = call.arguments as? [String: Any], let path = args["path"] as? String,
             args["sequence"] as? Int == board.changeCount else {
         result(AppleServices.failure("clipboard")); return

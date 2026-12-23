@@ -23,6 +23,49 @@ import UniformTypeIdentifiers
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    #if ALLIUM_ACCEPTANCE && targetEnvironment(simulator)
+    case "acceptanceCheck": result(false)
+    #endif
+    #if ALLIUM_SMOKE && targetEnvironment(simulator)
+    case "smokeReady": result(true)
+    case "smokeEvents":
+      guard let path = call.arguments as? String, let owner = presenter else {
+        result(AppleServices.failure("owner")); return
+      }
+      // Present the production picker in the isolated virtual display. Only
+      // the chosen URL is injected; it must be a disposable picker copy.
+      handle(FlutterMethodCall(methodName: "pickFiles", arguments: nil)) { response in
+        if let error = response as? FlutterError { result(error); return }
+        let text = NSItemProvider(object: "Share fixture" as NSString)
+        text.suggestedName = nil
+        let file = NSItemProvider()
+        file.suggestedName = "shared.bin"
+        file.registerDataRepresentation(forTypeIdentifier: UTType.data.identifier, visibility: .all) { done in
+          done(Data("Shared payload".utf8), nil)
+          return nil
+        }
+        let share = ShareViewController()
+        share.submitFixture([text, file]) { [share] ok in
+          _ = share
+          guard ok else { result(AppleServices.failure("provider")); return }
+          self.drainShares()
+          self.drainShares()
+          let location = InboxImport.shared?.lastPathComponent == "MockGroup" ? "temporary" : "group-url"
+          result("ALLIUM_PICKER_OK presented delegate-injected share-controller Add \(location)")
+        }
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        guard let sheet = owner.presentedViewController as? UIDocumentPickerViewController,
+              sheet.viewIfLoaded?.window != nil, sheet.allowsMultipleSelection else {
+          let pending = self.picker
+          self.picker = nil
+          pending?.result(AppleServices.failure("picker")); return
+        }
+        sheet.dismiss(animated: false) {
+          self.documentPicker(sheet, didPickDocumentsAt: [URL(fileURLWithPath: path)])
+        }
+      }
+    #endif
     case "deviceName": result(UIDevice.current.model)
     case "initImports":
       ready = true

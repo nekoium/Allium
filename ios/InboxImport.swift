@@ -10,8 +10,13 @@ struct InboxImport: Codable {
   let text: String?
 
   static var shared: URL? {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.nekoium.allium")?
-      .appendingPathComponent("Incoming", isDirectory: true)
+    let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.nekoium.allium")
+    #if ALLIUM_SMOKE && targetEnvironment(simulator)
+    // Unsigned simulators may not provision App Groups. Never use this
+    // fallback in a shipping build or count it as interprocess evidence.
+    if group == nil { return FileManager.default.temporaryDirectory.appendingPathComponent("MockGroup") }
+    #endif
+    return group?.appendingPathComponent("Incoming", isDirectory: true)
   }
 
   static func load(_ provider: NSItemProvider, into root: URL, completion: @escaping (URL?) -> Void) {

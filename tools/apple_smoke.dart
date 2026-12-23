@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:allium/controller.dart';
 import 'package:allium/core/model.dart';
-import 'package:allium/core/pairing.dart';
+import 'package:flutter/services.dart';
+
+import 'apple_transfer.dart';
+
 import 'package:allium/core/sync.dart';
 import 'package:allium/main.dart' show openInbox;
 import 'package:allium/platform.dart';
@@ -22,75 +25,85 @@ void report(String marker) {
   }
 }
 
-// The disposable clients share the simulator host's loopback interface. Bind
-// only there, skip discovery, and approve only the harness's fresh fixture.
-Future<void> crossCheck(
-  Directory root,
-  String fixture,
-  String? endpoint,
-) async {
+Future<void> nativeCheck(Directory root) async {
+  final folder = Directory('${root.path}/native');
+  final store = await openInbox(folder);
+  final platform = PlatformServices(store);
+  final failures = <Object>[];
+  final subscription = platform.errors.stream.listen(failures.add);
   final mac = Platform.isMacOS;
-  final folder = Directory('${root.path}/cross');
-  var store = await openInbox(folder);
-  final id = store.deviceId;
-  final key = store.config.key;
-  final pairing = PairingService(store, onError: (e) => throw e);
-  final sync = PeerSync(store)..pairingHandler = pairing.handle;
-  await sync.start(address: InternetAddress.loopbackIPv4, port: 0);
-  pairing.self = DeviceInfo(id, fixture, ['127.0.0.1'], sync.port);
-  pairing.running = pairing.discovering = true;
-  final own = mac ? 'Mac' : 'Phone';
-  final remote = mac ? 'Phone' : 'Mac';
-  await store.addText('From $own');
-  await store.addAttachment(
-    await File('${root.path}/$own.txt').writeAsString(own),
-  );
+  final name = mac ? 'drop.txt' : 'picked.txt';
+  final file = await File('${root.path}/$name').writeAsString('Synthetic');
   try {
-    if (mac) {
-      report('ALLIUM_FIXTURE ${sync.port} $id');
-      final limit = DateTime.now().add(const Duration(seconds: 45));
-      while (store.cards.length != 4) {
-        if (DateTime.now().isAfter(limit)) throw StateError('fixture timeout');
-        final p = pairing.pending;
-        if (p != null &&
-            p.incoming &&
-            !p.allowed &&
-            p.peer.name == fixture &&
-            p.peer.ips.single == '127.0.0.1') {
-          pairing.allow();
+    // Fail closed if built without the isolated native fixture.
+    if (await native.invokeMethod<bool>('smokeReady') != true) {
+      throw StateError('unsafe smoke build');
+    }
+    await platform.initialize();
+    final marker = await native.invokeMethod<String>('smokeEvents', file.path);
+    if (marker == null) throw StateError('no native result');
+    report(marker);
+    final timer = Stopwatch()..start();
+    Future<void> count(int value) async {
+      while (store.cards.length != value) {
+        if (timer.elapsed.inSeconds > 15 || failures.isNotEmpty) {
+          throw StateError('import');
         }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
       }
+    }
+
+    await count(mac ? 1 : 3);
+    final card = store.cards.singleWhere((c) => c.name == name);
+    if (await (await store.exportAttachment(card)).readAsString() !=
+        'Synthetic') {
+      throw StateError('incorrect import');
+    }
+    if (mac) {
+      final old = await native.invokeMethod<int>('clipboardSequence');
+      await platform.copy(card);
+      try {
+        await native.invokeMethod<void>('copyFile', {
+          'path': file.path,
+          'sequence': old,
+        });
+        throw StateError('stale clipboard write');
+      } on PlatformException catch (e) {
+        if (e.code != 'clipboard') rethrow;
+      }
+      final paths = await native.invokeListMethod<String>('clipboardFiles');
+      if (paths?.length != 1 ||
+          await File(paths!.single).readAsString() != 'Synthetic') {
+        throw StateError('private pasteboard');
+      }
+      await platform.paste();
+      await count(2);
+      if (!await file.exists()) throw StateError('drop source removed');
+      report('ALLIUM_PRIVATE_BOARD_OK copy stale paste');
     } else {
-      final host = endpoint!.split(' ');
-      await pairing.pair(
-        DeviceInfo(host.last, fixture, ['127.0.0.1'], int.parse(host.first)),
-      );
-      await sync.sync();
-      if (sync.errors.isNotEmpty) throw StateError('cross sync');
+      final shared = store.cards.singleWhere((c) => c.name == 'shared.bin');
+      if (!store.cards.any((c) => c.text == 'Share fixture') ||
+          await (await store.exportAttachment(shared)).readAsString() !=
+              'Shared payload') {
+        throw StateError('share provider');
+      }
+      report('ALLIUM_PROVIDER_OK text file');
     }
-    final record = store.cards.singleWhere(
-      (card) => card.name == '$remote.txt',
-    );
-    if (!store.cards.any((card) => card.text == 'From $remote') ||
-        await (await store.exportAttachment(record)).readAsString() != remote) {
-      throw StateError('cross content');
-    }
-    final peer = store.config.peers.single;
-    await pairing.close();
-    await sync.close();
-    await store.close();
-    store = await openInbox(folder);
-    if (store.deviceId != id ||
-        store.config.key != key ||
-        store.config.peers.single.id != peer.id ||
-        store.config.peers.single.key != peer.key ||
-        store.cards.length != 4) {
-      throw StateError('cross reopen');
-    }
-    report('ALLIUM_CROSS_OK $own pairing text file reopen');
   } finally {
+    await subscription.cancel();
+    await platform.dispose();
     await store.close();
+  }
+  final reopened = await openInbox(folder);
+  try {
+    if (reopened.cards.length != (mac ? 2 : 3) ||
+        failures.isNotEmpty ||
+        reopened.deviceId != store.deviceId) {
+      throw StateError('reopen');
+    }
+    report('ALLIUM_NATIVE_REOPEN_OK');
+  } finally {
+    await reopened.close();
   }
 }
 
@@ -112,11 +125,28 @@ Future<void> main() async {
       if (await config.exists()) {
         final lines = await config.readAsLines();
         await config.delete();
-        await crossCheck(root, lines.first, lines.last);
+        await crossCheck(
+          root,
+          lines.first,
+          mac: false,
+          report: report,
+          endpoint: lines.last,
+          ready: (_) => throw StateError('host'),
+        );
+        await nativeCheck(root);
       }
     } else if (Platform.isMacOS) {
       final fixture = Platform.environment['ALLIUM_FIXTURE'];
-      if (fixture != null) await crossCheck(root, fixture, null);
+      if (fixture != null) {
+        await crossCheck(
+          root,
+          fixture,
+          mac: true,
+          report: report,
+          ready: (endpoint) => report('ALLIUM_FIXTURE $endpoint'),
+        );
+        await nativeCheck(root);
+      }
     }
     final other = await openInbox(Directory('${root.path}/peer'));
     final server = PeerSync(other);

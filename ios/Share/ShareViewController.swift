@@ -31,7 +31,24 @@ final class ShareViewController: UIViewController {
     ])
   }
 
-  @objc private func close() { extensionContext?.completeRequest(returningItems: nil) }
+  #if ALLIUM_SMOKE && !ALLIUM_EXTENSION
+  // The disposable simulator build also compiles this controller into Runner.
+  // Exercise its real Add action without relying on a system share-sheet tap.
+  private var fixture: ((Bool) -> Void)?
+  func submitFixture(_ providers: [NSItemProvider], completion: @escaping (Bool) -> Void) {
+    loadViewIfNeeded()
+    pending = providers
+    fixture = completion
+    add.sendActions(for: .touchUpInside)
+  }
+  #endif
+
+  @objc private func close() {
+    #if ALLIUM_SMOKE && !ALLIUM_EXTENSION
+    if let fixture { self.fixture = nil; fixture(true); return }
+    #endif
+    extensionContext?.completeRequest(returningItems: nil)
+  }
 
   @objc private func send() {
     add.isEnabled = false
@@ -47,6 +64,9 @@ final class ShareViewController: UIViewController {
   }
 
   private func failed() {
+    #if ALLIUM_SMOKE && !ALLIUM_EXTENSION
+    if let fixture { self.fixture = nil; fixture(false); return }
+    #endif
     label.text = "Could not add this item. Try Attach in Allium."
     cancel.setTitle("Close", for: .normal)
     cancel.isEnabled = true
