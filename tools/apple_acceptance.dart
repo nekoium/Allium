@@ -78,6 +78,7 @@ Future<void> main() async {
         .writeAsString(marker, flush: true);
   } else if (hidden) {
     stderr.writeln(marker);
+    await stderr.flush();
     await app.close();
     exit(0);
   }

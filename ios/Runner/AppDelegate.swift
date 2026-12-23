@@ -44,8 +44,9 @@ import UniformTypeIdentifiers
           done(Data("Shared payload".utf8), nil)
           return nil
         }
+        let legacy = NSItemProvider(item: "Legacy text" as NSString, typeIdentifier: UTType.plainText.identifier)
         let share = ShareViewController()
-        share.submitFixture([text, file]) { [share] ok in
+        share.submitFixture([text, legacy, file]) { [share] ok in
           _ = share
           guard ok else { result(AppleServices.failure("provider")); return }
           self.drainShares()

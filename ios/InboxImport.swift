@@ -58,9 +58,19 @@ struct InboxImport: Codable {
       }
     } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
               !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier), provider.suggestedName == nil {
-      provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
-        save(nil, item as? String, .plainText)
+      // An NSString-backed provider can advertise public.utf8-plain-text
+      // but reject a legacy loadItem request for its parent public.plain-text.
+      func legacyText() {
+        provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
+          save(nil, item as? String, .plainText)
+        }
       }
+      if provider.canLoadObject(ofClass: NSString.self) {
+        provider.loadObject(ofClass: NSString.self) { item, _ in
+          if let text = item as? String { save(nil, text, .plainText) }
+          else { legacyText() }
+        }
+      } else { legacyText() }
     } else if let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: {
       $0.conforms(to: .data) && !$0.conforms(to: .url)
     }) {

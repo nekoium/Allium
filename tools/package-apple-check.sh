@@ -74,7 +74,8 @@ inspect "$ios/Info.plist" "$ios/Runner" iOS-Simulator >> "$log"
 inspect "$ios/PlugIns/Share.appex/Info.plist" "$ios/PlugIns/Share.appex/Share" Share >> "$log"
 codesign --verify --deep --strict "$app"
 for state in new reopen; do
-  ALLIUM_CHECK_LAUNCH=1 perl -e 'alarm 45; exec @ARGV' "$app/Contents/MacOS/allium" > "$work/mac-$state.log" 2>&1
+  ALLIUM_CHECK_LAUNCH=1 perl -e 'alarm 45; exec { $ARGV[0] } @ARGV or die' \
+    "$app/Contents/MacOS/allium" 2>&1 | tee "$work/mac-$state.log" >/dev/null
   grep ALLIUM_HEADLESS "$work/mac-$state.log" >/dev/null
   grep "^ALLIUM_ACCEPTANCE_OK $state frame cards=1 peers=0" "$work/mac-$state.log" >> "$log"
 done

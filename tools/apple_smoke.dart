@@ -53,7 +53,7 @@ Future<void> nativeCheck(Directory root) async {
       }
     }
 
-    await count(mac ? 1 : 3);
+    await count(mac ? 1 : 4);
     final card = store.cards.singleWhere((c) => c.name == name);
     if (await (await store.exportAttachment(card)).readAsString() !=
         'Synthetic') {
@@ -83,11 +83,12 @@ Future<void> nativeCheck(Directory root) async {
     } else {
       final shared = store.cards.singleWhere((c) => c.name == 'shared.bin');
       if (!store.cards.any((c) => c.text == 'Share fixture') ||
+          !store.cards.any((c) => c.text == 'Legacy text') ||
           await (await store.exportAttachment(shared)).readAsString() !=
               'Shared payload') {
         throw StateError('share provider');
       }
-      report('ALLIUM_PROVIDER_OK text file');
+      report('ALLIUM_PROVIDER_OK NSString plain-text file');
     }
   } finally {
     await subscription.cancel();
@@ -96,7 +97,7 @@ Future<void> nativeCheck(Directory root) async {
   }
   final reopened = await openInbox(folder);
   try {
-    if (reopened.cards.length != (mac ? 2 : 3) ||
+    if (reopened.cards.length != (mac ? 2 : 4) ||
         failures.isNotEmpty ||
         reopened.deviceId != store.deviceId) {
       throw StateError('reopen');
@@ -111,6 +112,11 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     report('ALLIUM_SMOKE_START');
+    if (Platform.isIOS) {
+      // UIKit must have a presented Flutter surface before exercising Files.
+      runApp(const SizedBox.shrink());
+      await WidgetsBinding.instance.endOfFrame;
+    }
     final root = await Directory.systemTemp.createTemp('allium-smoke-');
     if (Platform.isMacOS || Platform.isIOS) {
       await native.invokeMethod<void>('excludeBackup', root.path);
@@ -203,7 +209,8 @@ Future<void> main() async {
       exit(0);
     }
   } catch (error) {
-    report('ALLIUM_SMOKE_FAILED ${error.runtimeType}');
+    final code = error is PlatformException ? ' ${error.code}' : '';
+    report('ALLIUM_SMOKE_FAILED ${error.runtimeType}$code');
     if (Platform.isMacOS || Platform.isWindows) exit(1);
   }
 }

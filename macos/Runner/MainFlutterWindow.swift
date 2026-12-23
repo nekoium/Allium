@@ -41,7 +41,8 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     #if ALLIUM_SMOKE || ALLIUM_ACCEPTANCE
     if hiddenRun {
       NSApp.setActivationPolicy(.prohibited)
-      NSLog("ALLIUM_HEADLESS")
+      guard NSApp.activationPolicy() == .prohibited, !NSApp.isActive else { exit(3) }
+      FileHandle.standardError.write(Data("ALLIUM_HEADLESS_ORDER_SUPPRESSED\n".utf8))
     }
     #endif
     let controller = FlutterViewController()
@@ -159,6 +160,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
       let probe = EventProbe(frame: NSRect(x: 10, y: 10, width: 32, height: 32))
       contentView?.addSubview(probe)
       defer { probe.removeFromSuperview() }
+      var route = "sendEvent"
       for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
         guard let mouse = NSEvent.mouseEvent(with: kind, location: probe.convert(NSPoint(x: 4, y: 4), to: nil),
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
@@ -166,8 +168,19 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
           result(AppleServices.failure("mouse")); return
         }
         sendEvent(mouse)
+        // AppKit can discard mouse events for ordered-out windows. Keep the
+        // window hidden and explicitly exercise hit testing and the responder.
+        if kind == .leftMouseDown && probe.clicks == 0 {
+          guard let hit = contentView?.hitTest(mouse.locationInWindow), hit === probe else {
+            result(AppleServices.failure("hitTest")); return
+          }
+          route = "hitTest-responder"
+          hit.mouseDown(with: mouse)
+        } else if kind == .leftMouseUp && route == "hitTest-responder" {
+          probe.mouseUp(with: mouse)
+        }
       }
-      guard probe.clicks == 1, !isVisible, !isKeyWindow else { result(AppleServices.failure("click")); return }
+      guard probe.clicks == 1, !isVisible, !isKeyWindow, !NSApp.isActive else { result(AppleServices.failure("click")); return }
       var event: EventRef?
       var token = EventHotKeyID(signature: 0x414C4C49, id: 1)
       guard CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
@@ -184,7 +197,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
             drop.writeObjects([URL(fileURLWithPath: path) as NSURL]), importDrop(drop) else {
         result(AppleServices.failure("events")); return
       }
-      result("ALLIUM_WINDOW_OK hidden resize mouse Carbon-local drop-board")
+      result("ALLIUM_WINDOW_OK hidden resize mouse=\(route) Carbon-local drop-board")
     #endif
     case "openSettings":
       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
