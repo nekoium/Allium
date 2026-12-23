@@ -127,8 +127,8 @@ final class AppleServices: NSObject, UNUserNotificationCenterDelegate {
                                withCompletionHandler complete: @escaping () -> Void) {
     DispatchQueue.main.async {
       #if os(macOS)
-      NSApp.activate(ignoringOtherApps: true)
-      NSApp.windows.first(where: { $0 is MainFlutterWindow })?.makeKeyAndOrderFront(nil)
+      let window = (NSApp.delegate as? AppDelegate)?.mainFlutterWindow
+      (window as? MainFlutterWindow)?.showInbox()
       #endif
       self.channel.invokeMethod("activated", arguments: response.notification.request.identifier)
       complete()

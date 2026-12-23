@@ -33,6 +33,31 @@ class PlatformServices with WindowListener, TrayListener {
   final events = StreamController<String>.broadcast();
   bool pairingPrompt = false;
   bool modal = false;
+  bool Function()? inboxCanBlur;
+  DateTime? keepVisibleUntil;
+  int _creating = 0;
+
+  bool get canHideOnBlur =>
+      !modal &&
+      !pairingPrompt &&
+      _creating == 0 &&
+      !(keepVisibleUntil?.isAfter(DateTime.now()) ?? false) &&
+      inboxCanBlur?.call() == true;
+
+  // Protect the full async import as well as the first moment of inspection.
+  Future<void> createCard(Future<void> Function() action) async {
+    if (!isMac) return action();
+    _creating++;
+    try {
+      await action();
+      keepVisibleUntil = DateTime.now().add(const Duration(seconds: 1));
+    } finally {
+      _creating--;
+    }
+  }
+
+  Future<void> hidePanel() => native.invokeMethod<void>('hideFloatingWindow');
+  Future<void> dragPanel() => native.invokeMethod<void>('dragFloatingWindow');
   Future<bool> Function(String, int)? confirmLarge;
   Future<void> _dialogs = Future.value();
   bool _notifierReady = false;
@@ -55,7 +80,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
-      if (call.method == 'backgroundChanged') {
+      if (call.method == 'canHideOnBlur' && isMac) {
+        return canHideOnBlur;
+      } else if (call.method == 'backgroundChanged') {
         events.add('systemChanged');
       } else if (call.method == 'activated') {
         // The Windows runner already restored the window before notifying us.
@@ -65,7 +92,9 @@ class PlatformServices with WindowListener, TrayListener {
       } else if (call.method == 'toggleWindow') {
         await toggle();
       } else if (call.method == 'droppedFiles') {
-        await _importPaths((call.arguments as List).cast<String>());
+        await createCard(
+          () => _importPaths((call.arguments as List).cast<String>()),
+        );
       } else if (call.method == 'importFiles') {
         await importStaged((call.arguments as List).cast<Map>());
       } else if (call.method == 'importSharedText' && isIOS) {
@@ -353,7 +382,9 @@ class PlatformServices with WindowListener, TrayListener {
         await native.invokeMethod<void>('pickFiles');
       } else {
         final result = await FilePicker.pickFiles(allowMultiple: true);
-        await _importPaths(result?.paths.nonNulls.toList() ?? []);
+        await createCard(
+          () => _importPaths(result?.paths.nonNulls.toList() ?? []),
+        );
       }
     } finally {
       modal = false;

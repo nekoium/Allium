@@ -151,8 +151,10 @@ Future<void> main() async {
           report: report,
           ready: (endpoint) => report('ALLIUM_FIXTURE $endpoint'),
         );
-        await nativeCheck(root);
       }
+      // Window, private pasteboard and drop regression checks also run
+      // without an iOS partner. No global hotkey or status item is installed.
+      await nativeCheck(root);
     }
     final other = await openInbox(Directory('${root.path}/peer'));
     final server = PeerSync(other);
