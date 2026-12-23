@@ -125,17 +125,21 @@ class CardStore {
     if (record == null ||
         record.deleted ||
         record.expired(clock()) ||
-        record.file == null ||
+        (record.file == null && record.image == null) ||
         pending(record)) {
       throw const FormatException('File is no longer in the inbox');
     }
     final dir = _exportDirectory(record.id);
     await dir.create(recursive: true);
-    final copy = File(p.join(dir.path, record.name!));
+    final name =
+        record.name ?? 'Allium-${record.id}.${record.image!.split('.').last}';
+    final copy = File(p.join(dir.path, name));
     if (!await copy.exists()) {
       final temp = File(p.join(dir.path, '${const Uuid().v4()}.tmp'));
       try {
-        final source = attachmentFile(record.file!);
+        final source = record.file != null
+            ? attachmentFile(record.file!)
+            : imageFile(record.image!);
         await space.run(
           dir,
           await source.length(),
@@ -254,40 +258,42 @@ class CardStore {
     changes.add(null);
   });
 
-  Future<CardRecord> addText(String text) => _serial(() async {
-    if (text.trim().isEmpty || text.length > maxTextLength) {
-      throw const FormatException('Invalid text');
-    }
-    final card = CardRecord(
-      id: const Uuid().v4(),
-      kind: 'text',
-      timestamp: clock(),
-      revision: 1,
-      writer: deviceId,
-      text: text,
-    );
-    await _write(card);
-    changes.add(null);
-    return card;
-  });
+  Future<CardRecord> addText(String text, {double? timestamp}) =>
+      _serial(() async {
+        if (text.trim().isEmpty || text.length > maxTextLength) {
+          throw const FormatException('Invalid text');
+        }
+        final card = CardRecord(
+          id: const Uuid().v4(),
+          kind: 'text',
+          timestamp: timestamp ?? clock(),
+          revision: 1,
+          writer: deviceId,
+          text: text,
+        );
+        await _write(card);
+        changes.add(null);
+        return card;
+      });
 
   Future<CardRecord> addImage(List<int> bytes) async =>
       addInlineImage(await importImage(bytes));
 
-  Future<CardRecord> addInlineImage(List<int> bytes) => _serial(() async {
-    final name = await _putImage(bytes);
-    final card = CardRecord(
-      id: const Uuid().v4(),
-      kind: 'image',
-      timestamp: clock(),
-      revision: 1,
-      writer: deviceId,
-      image: name,
-    );
-    await _write(card);
-    changes.add(null);
-    return card;
-  });
+  Future<CardRecord> addInlineImage(List<int> bytes, {double? timestamp}) =>
+      _serial(() async {
+        final name = await _putImage(bytes);
+        final card = CardRecord(
+          id: const Uuid().v4(),
+          kind: 'image',
+          timestamp: timestamp ?? clock(),
+          revision: 1,
+          writer: deviceId,
+          image: name,
+        );
+        await _write(card);
+        changes.add(null);
+        return card;
+      });
 
   Future<void> addLargeImage(List<int> bytes, String name) async {
     final staging = Directory(p.join(directory.path, 'staging'));

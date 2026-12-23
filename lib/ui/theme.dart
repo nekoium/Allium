@@ -35,7 +35,9 @@ ThemeData alliumTheme() => ThemeData(
   iconButtonTheme: IconButtonThemeData(
     style: IconButton.styleFrom(
       foregroundColor: secondary,
-      minimumSize: defaultTargetPlatform == TargetPlatform.android
+      minimumSize:
+          defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS
           ? const Size.square(48)
           : const Size.square(40),
       padding: const EdgeInsets.all(8),

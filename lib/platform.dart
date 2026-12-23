@@ -25,11 +25,39 @@ class PlatformServices with WindowListener, TrayListener {
   final bool startHidden;
   bool get isWindows => Platform.isWindows;
   bool get isAndroid => Platform.isAndroid;
-  bool get canShare => isAndroid;
+  bool get isIOS => Platform.isIOS;
+  bool get isMac => Platform.isMacOS;
+  bool get isApple => isIOS || isMac;
+  bool get canShare => isAndroid || isApple;
   final errors = StreamController<Object>.broadcast();
   final events = StreamController<String>.broadcast();
   bool pairingPrompt = false;
   bool modal = false;
+  bool Function()? inboxCanBlur;
+  DateTime? keepVisibleUntil;
+  int _creating = 0;
+
+  bool get canHideOnBlur =>
+      !modal &&
+      !pairingPrompt &&
+      _creating == 0 &&
+      !(keepVisibleUntil?.isAfter(DateTime.now()) ?? false) &&
+      inboxCanBlur?.call() == true;
+
+  // Protect the full async import as well as the first moment of inspection.
+  Future<void> createCard(Future<void> Function() action) async {
+    if (!isMac) return action();
+    _creating++;
+    try {
+      await action();
+      keepVisibleUntil = DateTime.now().add(const Duration(seconds: 1));
+    } finally {
+      _creating--;
+    }
+  }
+
+  Future<void> hidePanel() => native.invokeMethod<void>('hideFloatingWindow');
+  Future<void> dragPanel() => native.invokeMethod<void>('dragFloatingWindow');
   Future<bool> Function(String, int)? confirmLarge;
   Future<void> _dialogs = Future.value();
   bool _notifierReady = false;
@@ -52,7 +80,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
-      if (call.method == 'backgroundChanged') {
+      if (call.method == 'canHideOnBlur' && isMac) {
+        return canHideOnBlur;
+      } else if (call.method == 'backgroundChanged') {
         events.add('systemChanged');
       } else if (call.method == 'activated') {
         // The Windows runner already restored the window before notifying us.
@@ -62,9 +92,19 @@ class PlatformServices with WindowListener, TrayListener {
       } else if (call.method == 'toggleWindow') {
         await toggle();
       } else if (call.method == 'droppedFiles') {
-        await _importPaths((call.arguments as List).cast<String>());
+        await createCard(
+          () => _importPaths((call.arguments as List).cast<String>()),
+        );
       } else if (call.method == 'importFiles') {
         await importStaged((call.arguments as List).cast<Map>());
+      } else if (call.method == 'importSharedText' && isIOS) {
+        final entry = call.arguments as Map;
+        await _runImport(
+          () => store.addText(
+            entry['text'] as String,
+            timestamp: (entry['started'] as num).toDouble(),
+          ),
+        );
       } else if (call.method == 'importText') {
         await _runImport(() => store.addText(call.arguments as String));
       } else if (call.method == 'importError') {
@@ -100,15 +140,18 @@ class PlatformServices with WindowListener, TrayListener {
     try {
       await native.invokeMethod<void>('initNotifications');
       _notifierReady = true;
-      if (store.config.notifications) await requestNotifications();
+      // On Apple platforms only the user's switch can trigger a prompt.
+      if (!isApple && store.config.notifications) await requestNotifications();
     } catch (e) {
       errors.add(e);
     }
-    if (Platform.isAndroid) await native.invokeMethod<void>('initImports');
+    if (isApple || Platform.isAndroid) {
+      await native.invokeMethod<void>('initImports');
+    }
   }
 
   Future<String> deviceName() async {
-    final name = Platform.isAndroid
+    final name = Platform.isAndroid || isApple
         ? await native.invokeMethod<String>('deviceName')
         : Platform.localHostname;
     return (name == null || name.trim().isEmpty)
@@ -117,8 +160,9 @@ class PlatformServices with WindowListener, TrayListener {
   }
 
   Future<void> requestNotifications() async {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || isApple) {
       await native.invokeMethod<void>('requestNotifications');
+      if (isApple && !events.isClosed) events.add('systemChanged');
     }
   }
 
@@ -240,7 +284,7 @@ class PlatformServices with WindowListener, TrayListener {
         if (bytes.length != length) {
           throw const FormatException('Image size changed');
         }
-        await _normalizeImage(bytes, name);
+        await _normalizeImage(bytes, name, timestamp: isIOS ? timestamp : null);
         return;
       } on FormatException catch (error) {
         if (error.message != 'Unsupported image') rethrow;
@@ -268,10 +312,14 @@ class PlatformServices with WindowListener, TrayListener {
     return answer;
   }
 
-  Future<void> _normalizeImage(Uint8List bytes, String name) async {
+  Future<void> _normalizeImage(
+    Uint8List bytes,
+    String name, {
+    double? timestamp,
+  }) async {
     final normalized = await importImage(bytes);
     if (normalized.length <= maxFileBytes) {
-      await store.addInlineImage(normalized);
+      await store.addInlineImage(normalized, timestamp: timestamp);
       return;
     }
     // Even a smaller BMP can expand past the threshold during conversion.
@@ -300,7 +348,7 @@ class PlatformServices with WindowListener, TrayListener {
   }
 
   Future<void> paste() async {
-    if (isWindows) {
+    if (isWindows || isMac) {
       // Reading our own delayed DIB on Flutter's platform thread would
       // block the finishImage call that supplies it.
       while (_pendingImage != null) {
@@ -330,11 +378,13 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> attach() async {
     modal = true;
     try {
-      if (isAndroid) {
+      if (isAndroid || isIOS) {
         await native.invokeMethod<void>('pickFiles');
       } else {
         final result = await FilePicker.pickFiles(allowMultiple: true);
-        await _importPaths(result?.paths.nonNulls.toList() ?? []);
+        await createCard(
+          () => _importPaths(result?.paths.nonNulls.toList() ?? []),
+        );
       }
     } finally {
       modal = false;
@@ -352,12 +402,20 @@ class PlatformServices with WindowListener, TrayListener {
   String _cardFileName(CardRecord card) =>
       card.name ?? 'Allium-${card.id}.${card.image!.split('.').last}';
 
-  Future<void> share(CardRecord card) => native.invokeMethod<void>(
-    'share',
-    card.kind == 'text'
-        ? {'text': card.text}
-        : {'path': _cardFile(card).absolute.path, 'name': _cardFileName(card)},
-  );
+  // Export an independent, correctly named copy, never the content-addressed
+  // original: another app may retain or modify the file it receives.
+  Future<File> _export(CardRecord card) => store.exportAttachment(card);
+
+  Future<void> share(CardRecord card) async {
+    if (card.kind == 'text') {
+      return native.invokeMethod<void>('share', {'text': card.text});
+    }
+    final file = isApple ? await _export(card) : _cardFile(card);
+    await native.invokeMethod<void>('share', {
+      'path': file.absolute.path,
+      'name': _cardFileName(card),
+    });
+  }
 
   static final _user32 = DynamicLibrary.open('user32.dll');
   static final _sequence = _user32
@@ -375,6 +433,16 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> copy(CardRecord card) async {
     final id = ++_copyId;
+    if (isMac && card.kind != 'text') {
+      final sequence = await native.invokeMethod<int>('clipboardSequence');
+      final file = await _export(card);
+      _requireCurrent(id);
+      return native.invokeMethod<void>('copyFile', {
+        'path': file.absolute.path,
+        'image': card.kind == 'image',
+        'sequence': sequence,
+      });
+    }
     if (!isWindows) {
       await Clipboard.setData(ClipboardData(text: card.text!));
       return;
@@ -434,6 +502,14 @@ class PlatformServices with WindowListener, TrayListener {
   Future<String> download(CardRecord card) async {
     final file = _cardFile(card);
     final name = _cardFileName(card);
+    if (isIOS) {
+      final exported = await _export(card);
+      return await native.invokeMethod<String>('download', {
+            'path': exported.absolute.path,
+            'name': name,
+          }) ??
+          '';
+    }
     if (isAndroid) {
       return (await native.invokeMethod<String>('download', {
         'path': file.absolute.path,
@@ -494,12 +570,24 @@ class PlatformServices with WindowListener, TrayListener {
   Future<String?> selectFolder() async {
     modal = true;
     try {
-      return Platform.isAndroid
+      return Platform.isAndroid || isApple
           ? await native.invokeMethod<String>('chooseFolder')
           : await FilePicker.getDirectoryPath();
     } finally {
       modal = false;
       if (Platform.isWindows) await show();
+    }
+  }
+
+  Future<void> syncSelectedFolder(String selection) async {
+    if (!isApple) return syncFolder(store, folder(selection));
+    // The bookmark stays device-local. Never treat a synced string as a path.
+    final path = await native.invokeMethod<String>('beginFolder', selection);
+    if (path == null) throw const FormatException('Folder unavailable');
+    try {
+      await syncFolder(store, DirectorySyncFolder(Directory(path)));
+    } finally {
+      await native.invokeMethod<void>('endFolder');
     }
   }
 

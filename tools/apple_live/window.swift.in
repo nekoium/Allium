@@ -1,0 +1,47 @@
+    case "liveWindow":
+      let operation = call.arguments as! String
+      switch operation {
+      case "show": showInbox()
+      case "reset": liveTrace.removeAll()
+      case "close": performClose(nil)
+      case "escape", "commandW":
+        guard isKeyWindow, NSApp.isActive else { result(AppleServices.failure("inactive")); return }
+        let esc = operation == "escape"
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+          let text = esc ? "\u{1b}" : "w"
+          let event = NSEvent.keyEvent(with: type, location: .zero,
+            modifierFlags: esc ? [] : [.command], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: esc ? 53 : 13)!
+          NSApp.postEvent(event, atStart: false)
+        }
+      case "menu":
+        guard let button = status?.button else { result(AppleServices.failure("status")); return }
+        // AppKit tracking, not a global mouse click. Capture only this app's menu.
+        let timer = Timer(timeInterval: 0.5, repeats: false) { _ in
+          guard let menu = self.liveMenu else { return }
+          defer { menu.cancelTracking() }
+          guard let w = NSApp.windows.first(where: {
+            $0.isVisible && $0.level == .popUpMenu && $0 !== self
+          }), let image = CGWindowListCreateImage(.null, .optionIncludingWindow,
+             CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .bestResolution]),
+             let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+          self.liveMenuData = data
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        liveMenuData = nil
+        showLiveMenu(button)
+        timer.invalidate()
+        if let data = liveMenuData { result(FlutterStandardTypedData(bytes: data)) }
+        else { result(AppleServices.failure("menu")) }
+        return
+      case "capture":
+        guard isVisible, let image = CGWindowListCreateImage(.null, .optionIncludingWindow,
+                CGWindowID(windowNumber), [.boundsIgnoreFraming, .bestResolution]),
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+              else { result(AppleServices.failure("capture")); return }
+        result(FlutterStandardTypedData(bytes: data)); return
+      default: break
+      }
+      result(["trace": liveTrace, "visible": isVisible, "key": isKeyWindow, "active": NSApp.isActive,
+              "scale": backingScaleFactor, "floating": level == .floating] as [String: Any])

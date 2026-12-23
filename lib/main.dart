@@ -21,6 +21,19 @@ Future<void> main(List<String> arguments) async {
 
 Future<AppController> _open({required bool startHidden}) async {
   final support = await getApplicationSupportDirectory();
+  final apple = Platform.isIOS || Platform.isMacOS;
+  if (apple) {
+    await support.create(recursive: true);
+    await native.invokeMethod<void>('excludeBackup', support.path);
+  }
+  final store = await openInbox(support);
+  return AppController(
+    store,
+    PlatformServices(store, startHidden: startHidden),
+  );
+}
+
+Future<CardStore> openInbox(Directory support) async {
   final identity = File(p.join(support.path, 'device-id'));
   await support.create(recursive: true);
   String deviceId;
@@ -37,15 +50,12 @@ Future<AppController> _open({required bool startHidden}) async {
   if (Platform.isAndroid) {
     store.space.adjust = (bytes) async =>
         await native.invokeMethod<bool>('reserveBytes', bytes) == true;
-  } else if (Platform.isWindows) {
+  } else if (Platform.isWindows || Platform.isIOS || Platform.isMacOS) {
     store.space.available = (directory) =>
         native.invokeMethod<int>('availableBytes', directory.absolute.path);
   }
   await store.open();
-  return AppController(
-    store,
-    PlatformServices(store, startHidden: startHidden),
-  );
+  return store;
 }
 
 class _Boot extends StatefulWidget {

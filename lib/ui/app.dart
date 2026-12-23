@@ -47,7 +47,14 @@ class _InboxPageState extends State<InboxPage> {
     app.platform.confirmLarge = _confirmLarge;
     errors = app.errors.stream.listen(_error);
     query.addListener(_refresh);
-    HardwareKeyboard.instance.addHandler(_key);
+    if (app.platform.isMac) {
+      app.platform.inboxCanBlur = () =>
+          mounted && _current && !_editing && !(_suspended && _wasEditing);
+      FocusManager.instance.addListener(_rememberEditor);
+      FocusManager.instance.addEarlyKeyEventHandler(_macKey);
+    } else {
+      HardwareKeyboard.instance.addHandler(_key);
+    }
   }
 
   Future<bool> _confirmLarge(String name, int bytes) async {
@@ -143,28 +150,79 @@ class _InboxPageState extends State<InboxPage> {
 
   Future<void> _download(CardRecord card) => app.run(() async {
     final path = await app.platform.download(card);
+    if (app.platform.isIOS) {
+      if (path.isNotEmpty) _notice('Saved to Files');
+      return;
+    }
     _notice(
       'Saved to Downloads',
       action: SnackBarAction(
-        label: app.platform.isWindows ? 'Open folder' : 'Open',
+        label: app.platform.isWindows || app.platform.isMac
+            ? 'Open folder'
+            : 'Open',
         onPressed: () => app.run(() => app.platform.openDownload(path)),
       ),
     );
   });
 
+  bool get _current => ModalRoute.of(context)?.isCurrent == true;
+  EditableText? get _editor => FocusManager.instance.primaryFocus?.context
+      ?.findAncestorWidgetOfExactType<EditableText>();
+  bool get _editing => searchFocus.hasFocus || _editor != null;
+
+  // Desktop Flutter temporarily moves focus to the root scope on app
+  // deactivation, before AppKit asks whether this panel should hide. Keep the
+  // previous intent until Flutter restores focus; normal focus changes count.
+  bool _wasEditing = false;
+  bool get _suspended =>
+      WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed &&
+      FocusManager.instance.primaryFocus == FocusManager.instance.rootScope;
+
+  void _rememberEditor() {
+    if (!_suspended) _wasEditing = _editing;
+  }
+
+  Future<void> _paste() =>
+      app.run(() => app.platform.createCard(app.platform.paste));
+
+  // Route before Flutter's default Escape/DismissIntent. A dialog or a native
+  // picker owns its keys; a draft in the inbox survives an explicit hide.
+  KeyEventResult _macKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !_current || app.platform.modal) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        !app.platform.pairingPrompt &&
+        (_editor?.controller.value.composing.isCollapsed ?? true)) {
+      unawaited(app.run(app.platform.hidePanel));
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyV &&
+        keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isControlPressed &&
+        !_editing &&
+        !settings &&
+        !app.platform.pairingPrompt) {
+      unawaited(_paste());
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   bool _key(KeyEvent event) {
-    if (!Platform.isWindows || event is! KeyDownEvent) return false;
-    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    if (!Platform.isWindows || event is! KeyDownEvent || !_current) {
+      return false;
+    }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       unawaited(windowManager.hide());
       return true;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyV &&
         HardwareKeyboard.instance.isControlPressed &&
-        FocusManager.instance.primaryFocus?.context
-                ?.findAncestorWidgetOfExactType<EditableText>() ==
-            null &&
-        !searchFocus.hasFocus &&
+        !_editing &&
         !settings) {
       unawaited(app.run(app.platform.paste));
       return true;
@@ -176,14 +234,20 @@ class _InboxPageState extends State<InboxPage> {
     if (query.text.trim().isEmpty) return;
     final text = query.text;
     await app.run(() async {
-      await app.store.addText(text);
-      query.clear();
+      await app.platform.createCard(() => app.store.addText(text));
+      if (mounted && query.text == text) query.clear();
     });
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_key);
+    if (app.platform.isMac) {
+      FocusManager.instance.removeListener(_rememberEditor);
+      FocusManager.instance.removeEarlyKeyEventHandler(_macKey);
+      app.platform.inboxCanBlur = null;
+    } else {
+      HardwareKeyboard.instance.removeHandler(_key);
+    }
     app.platform.confirmLarge = null;
     app.removeListener(_refresh);
     app.setSettingsVisible(false);
@@ -238,16 +302,19 @@ class _InboxPageState extends State<InboxPage> {
         ],
       ],
     );
+    final desktop = app.platform.isWindows || app.platform.isMac;
     final header = Container(
-      height: Platform.isWindows ? 68 : 58,
-      padding: EdgeInsets.fromLTRB(
-        settings ? 8 : 20,
-        Platform.isWindows ? 8 : 0,
-        12,
-        0,
-      ),
+      height: desktop ? 68 : 58,
+      padding: EdgeInsets.fromLTRB(settings ? 8 : 20, desktop ? 8 : 0, 12, 0),
       child: row,
     );
+    if (app.platform.isMac) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (_) => unawaited(app.run(app.platform.dragPanel)),
+        child: header,
+      );
+    }
     return Platform.isWindows ? DragToMoveArea(child: header) : header;
   }
 
@@ -273,7 +340,7 @@ class _InboxPageState extends State<InboxPage> {
                 // Only the editor should receive focus, not its key-handler wrapper.
                 canRequestFocus: false,
                 onKeyEvent: (_, event) {
-                  if (Platform.isWindows &&
+                  if ((app.platform.isWindows || app.platform.isMac) &&
                       event is KeyDownEvent &&
                       event.logicalKey == LogicalKeyboardKey.enter &&
                       !HardwareKeyboard.instance.isShiftPressed &&
@@ -306,7 +373,7 @@ class _InboxPageState extends State<InboxPage> {
             if (query.text.isEmpty) ...[
               IconButton(
                 tooltip: 'Paste',
-                onPressed: () => app.run(app.platform.paste),
+                onPressed: _paste,
                 icon: const Icon(Icons.content_paste, color: plum, size: 21),
               ),
               IconButton(
@@ -366,6 +433,7 @@ class _InboxPageState extends State<InboxPage> {
             card: card,
             store: app.store,
             previews: previews,
+            focusSuspended: app.platform.isMac ? () => _suspended : null,
             index: index,
             onError: _error,
             progress: card.size == null ? null : app.progress(card.file!),
@@ -374,14 +442,18 @@ class _InboxPageState extends State<InboxPage> {
             onCancel: app.store.pending(card) && app.store.config.mode == 'lan'
                 ? () => app.run(() => app.cancelTransfer(card))
                 : null,
-            onCopy: card.kind == 'text' || app.platform.isWindows
+            onCopy:
+                card.kind == 'text' ||
+                    app.platform.isWindows ||
+                    app.platform.isMac
                 ? () => app.copy(card)
                 : null,
             copying: app.copying == card,
             copied: app.copied == card,
             onDownload:
                 card.file != null ||
-                    (app.platform.isAndroid && card.kind == 'image')
+                    ((app.platform.isAndroid || app.platform.isApple) &&
+                        card.kind == 'image')
                 ? () => _download(card)
                 : null,
             onShare: app.platform.canShare

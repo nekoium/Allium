@@ -17,6 +17,8 @@ class _AndroidServices extends PlatformServices {
   @override
   bool get isAndroid => true;
   @override
+  bool get isMac => false;
+  @override
   bool get isWindows => false;
 }
 

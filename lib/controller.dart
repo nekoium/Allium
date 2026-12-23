@@ -73,7 +73,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     platform.pairingPrompt = pending != null;
     if (pending?.incoming == true && _notifiedPairing != pending!.token) {
       _notifiedPairing = pending.token;
-      if (Platform.isWindows || !_active) {
+      if (Platform.isWindows || platform.isMac || !_active) {
         unawaited(run(() => platform.notifyPairing(pending.peer.name)));
       }
     } else if (pending == null && _notifiedPairing != null) {
@@ -181,7 +181,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       if (store.config.mode == 'lan') {
         await _lan?.sync();
       } else if (store.config.folder != null) {
-        await syncFolder(store, platform.folder(store.config.folder!));
+        await platform.syncSelectedFolder(store.config.folder!);
       }
       _reportedFolderError = null;
     } catch (e) {
