@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "cli.h"
 
 #include <optional>
 #include <shellapi.h>
@@ -305,6 +306,7 @@ bool FlutterWindow::OnCreate() {
       if (status == ERROR_SUCCESS) result->Success();
       else result->Error("startup", "Cannot change startup registration", flutter::EncodableValue(static_cast<int>(status)));
     } else if (call.method_name() == "initNotifications") {
+      if (!native_ready_) StartCliServer(GetHandle(), CurrentSid());
       native_ready_ = true;
       result->Success();
       if (activation_pending_) PostMessageW(GetHandle(), kAlliumActivateMessage, 0, 0);
@@ -375,6 +377,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kCliMessage && native_channel_) {
+    DispatchCli(*native_channel_);
+    return 0;
+  }
   if (message == WM_DESTROY && hotkey_registered_) {
     UnregisterHotKey(hwnd, kToggleHotkey);
     hotkey_registered_ = false;

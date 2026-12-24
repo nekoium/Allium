@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'cli.dart';
 import 'core/image_import.dart';
 import 'core/model.dart';
 import 'core/notifications.dart';
@@ -80,7 +81,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
-      if (call.method == 'canHideOnBlur' && isMac) {
+      if (call.method == 'cli' && isWindows) {
+        return runCli(store, (call.arguments as List).cast<String>());
+      } else if (call.method == 'canHideOnBlur' && isMac) {
         return canHideOnBlur;
       } else if (call.method == 'backgroundChanged') {
         events.add('systemChanged');

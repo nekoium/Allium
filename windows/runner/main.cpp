@@ -1,12 +1,10 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
-#include <sddl.h>
 
-#include <algorithm>
 #include <string>
-#include <vector>
 
+#include "cli.h"
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -16,21 +14,6 @@ struct NativeHandle {
   ~NativeHandle() { if (value) CloseHandle(value); }
 };
 
-std::wstring InstanceName() {
-  NativeHandle token;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value)) return {};
-  DWORD size = 0;
-  GetTokenInformation(token.value, TokenUser, nullptr, 0, &size);
-  std::vector<BYTE> buffer(size);
-  if (!GetTokenInformation(token.value, TokenUser, buffer.data(), size, &size)) return {};
-  LPWSTR sid = nullptr;
-  if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &sid)) return {};
-  std::wstring name = L"Local\\Allium.";
-  name += sid;
-  LocalFree(sid);
-  return name;
-}
-
 void CALLBACK ActivatePrimary(PVOID context, BOOLEAN) {
   PostMessageW(static_cast<HWND>(context), kAlliumActivateMessage, 0, 0);
 }
@@ -39,10 +22,14 @@ void CALLBACK ActivatePrimary(PVOID context, BOOLEAN) {
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   auto arguments = GetCommandLineArguments();
-  const bool start_hidden = std::find(arguments.begin(), arguments.end(),
-                                      "--startup") != arguments.end();
-  const auto name = InstanceName();
-  if (name.empty()) return EXIT_FAILURE;
+  const bool start_hidden = arguments.size() == 1 && arguments.front() == "--startup";
+  const auto sid = CurrentSid();
+  if (sid.empty()) return EXIT_FAILURE;
+#ifdef NDEBUG
+  RememberExecutable();
+#endif
+  if (!arguments.empty() && !start_hidden) return RunCli(arguments, sid);
+  const auto name = L"Local\\Allium." + sid;
   // Create the event first so activation also survives primary startup races.
   NativeHandle activation{CreateEventW(nullptr, FALSE, FALSE, (name + L".activate").c_str())};
   if (!activation.value) return EXIT_FAILURE;
@@ -94,6 +81,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   UnregisterWaitEx(activation_wait, INVALID_HANDLE_VALUE);
+  // Tear down the Flutter view and its plugins while COM and the derived
+  // window's message handler are still alive.
+  window.Destroy();
   ReleaseMutex(mutex.value);
   ::CoUninitialize();
   return EXIT_SUCCESS;
