@@ -221,9 +221,11 @@ bool FlutterWindow::OnCreate() {
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "showFloatingWindow") {
+      PrepareForOpen();
       UpdateFloatingWindow(GetHandle(), WindowRequest::Show);
       result->Success();
     } else if (call.method_name() == "toggleFloatingWindow") {
+      PrepareForOpen();
       UpdateFloatingWindow(GetHandle(), WindowRequest::Toggle);
       result->Success();
     } else if (call.method_name() == "hideIfExternal") {
@@ -344,7 +346,11 @@ bool FlutterWindow::OnCreate() {
       result->NotImplemented();
     }
   });
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // Flutter requests SetFocus on its own child as the first routes mount.
+  // A hidden parent alone does not prevent this from taking foreground.
+  HWND view = flutter_controller_->view()->GetNativeWindow();
+  if (start_hidden_) EnableWindow(view, FALSE);
+  SetChildContent(view);
   DragAcceptFiles(GetHandle(), TRUE);
 
   if (!start_hidden_) {
@@ -357,6 +363,14 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+void FlutterWindow::PrepareForOpen() {
+  if (!start_hidden_) return;
+  start_hidden_ = false;
+  HWND view = flutter_controller_->view()->GetNativeWindow();
+  EnableWindow(view, TRUE);
+  if (GetActiveWindow() == GetHandle()) SetFocus(view);
 }
 
 void FlutterWindow::OnDestroy() {
@@ -414,10 +428,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Handle our activation and balloon click before tray_manager consumes its message.
   if (message == kAlliumActivateMessage ||
       (message == kTrayMessage && wparam == kTrayId && lparam == NIN_BALLOONUSERCLICK)) {
-    UpdateFloatingWindow(hwnd, WindowRequest::Show);
+    // On the first explicit open, let Dart finish deferred window setup
+    // before showing. Later activations restore synchronously as before.
+    if (!start_hidden_) UpdateFloatingWindow(hwnd, WindowRequest::Show);
     if (message == kAlliumActivateMessage && !native_ready_) {
       activation_pending_ = true;
     } else if (native_channel_) {
+      if (start_hidden_) native_channel_->InvokeMethod("showWindow", nullptr);
       const char* reason = message == kAlliumActivateMessage ? "open" :
           (pairing_balloon_ ? "pairing" : "open");
       activation_pending_ = false;

@@ -118,17 +118,7 @@ class PlatformServices with WindowListener, TrayListener {
       await windowManager.ensureInitialized();
       _desktopReady = true;
       windowManager.addListener(this);
-      await windowManager.waitUntilReadyToShow(
-        const WindowOptions(
-          size: Size(380, 548),
-          minimumSize: Size(340, 400),
-          center: true,
-          title: 'Allium',
-          backgroundColor: Color(0xFFF8F7FA),
-          skipTaskbar: true,
-          titleBarStyle: TitleBarStyle.hidden,
-        ),
-      );
+      if (!startHidden) await _prepareWindow();
       await windowManager.setPreventClose(true);
       if (!startHidden) await show();
       try {
@@ -616,10 +606,38 @@ class PlatformServices with WindowListener, TrayListener {
 
   // Each request runs in one native UI-thread turn, including the foreground
   // check. A queued blur must not hide a window that has since reactivated.
-  Future<void> show() => native.invokeMethod<void>('showFloatingWindow');
+  Future<void> show() => _openWindow('showFloatingWindow');
 
   Future<void> toggle() async {
-    if (!modal) await native.invokeMethod<void>('toggleFloatingWindow');
+    if (!modal) await _openWindow('toggleFloatingWindow');
+  }
+
+  // The Windows plugin uses activating SetWindowPos calls for the title bar,
+  // size and centering. Defer these until an explicit open on a tray launch.
+  Future<void>? _preparing;
+  bool _prepared = false;
+  Future<void> _prepareWindow() async {
+    await windowManager.waitUntilReadyToShow(
+      const WindowOptions(
+        size: Size(380, 548),
+        minimumSize: Size(340, 400),
+        center: true,
+        title: 'Allium',
+        backgroundColor: Color(0xFFF8F7FA),
+        skipTaskbar: true,
+        titleBarStyle: TitleBarStyle.hidden,
+      ),
+    );
+    _prepared = true;
+  }
+
+  Future<void> _openWindow(String method) async {
+    if (Platform.isWindows && !_prepared) {
+      await (_preparing ??= _prepareWindow().whenComplete(
+        () => _preparing = null,
+      ));
+    }
+    await native.invokeMethod<void>(method);
   }
 
   @override

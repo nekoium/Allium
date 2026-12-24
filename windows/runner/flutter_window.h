@@ -34,6 +34,7 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  void PrepareForOpen();
   bool start_hidden_;
   bool hotkey_registered_ = false;
   bool native_ready_ = false;

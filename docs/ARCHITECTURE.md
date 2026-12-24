@@ -30,7 +30,7 @@ Allium/
   exports/<card-id>/<original-name>  # Windows clipboard staging
 ```
 
-`config.json` stores device-specific settings keyed by device ID: sync mode, peers, notifications, port, pairing key and shared-folder selection. Each card contains `schema`, `id`, `kind`, `text`, `image` or `file` and `name`, `timestamp`, `revision`, `writer` and `deleted`. `timestamp` alone controls ordering and expiry. `revision` is a Lamport revision number, not another clock.
+`config.json` stores device-specific settings keyed by device ID: sync mode, peers, notifications, port, pairing key and shared-folder selection. Each card contains `schema`, `id`, `kind`, `text`, `image` or `file` and `name`, `timestamp`, `revision`, `writer` and `deleted`. Inline images and resumable image previews may carry a validated source basename in `imageName`. It is search metadata (`name` in CLI results), never an export name or a replacement for the file transport's `name`. Old clients can omit it; for the same ID and blob a known basename survives an unnamed reorder. `timestamp` alone controls ordering and expiry. `revision` is a Lamport revision number, not another clock.
 
 Editing increments the revision without changing the timestamp. Moving a card updates only its timestamp and revision. The implementation uses the midpoint between neighbors, or a 1 ms offset at the ends. If floating-point precision leaves no room, it rejects the move instead of changing other cards' lifetimes.
 

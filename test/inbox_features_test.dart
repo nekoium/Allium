@@ -260,6 +260,7 @@ void main() {
       await platform.initialize();
       expect(nativeCalls, contains('registerHotkey'));
       expect(windowCalls, isNot(contains('show')));
+      expect(windowCalls, isNot(contains('waitUntilReadyToShow')));
       Future<void> dispatch(String method) async {
         const codec = StandardMethodCodec();
         await messenger.handlePlatformMessage(
@@ -291,6 +292,10 @@ void main() {
         'showFloatingWindow',
       ]);
 
+      expect(
+        windowCalls.where((c) => c == 'waitUntilReadyToShow'),
+        hasLength(1),
+      );
       nativeCalls.clear();
       platform.modal = true;
       platform.onWindowBlur();
