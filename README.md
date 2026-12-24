@@ -43,6 +43,8 @@ Each card expires **24 hours after its timestamp**. Drag a card up to give it a 
 
 Double-click still opens the inbox. In PowerShell, try `allium.exe --help | Out-String`, `allium.exe status --json | Out-String` or `allium.exe send --file "trip notes.pdf" --image photo.png --json | Out-String`. Use `& 'path\to\allium.exe'` for a portable copy. Pipeline output waits for the GUI executable; read `$LASTEXITCODE`. A cold command starts the app hidden in the tray; success means local storage, not remote delivery.
 
+`allium.exe search photo --type image --json | Out-String` finds images by their original basename. `send`, `list`, `search` and `get` include `name` when known. This metadata syncs with updated peers, not the source directory. Older peers may drop it. Legacy cards and anonymous clipboard images need no name. Normalization can change the image format, so the original extension is not an export instruction.
+
 The standalone [SKILL.md](SKILL.md) ships next to `allium.exe` and documents filters, consent, export, deletion and JSON errors. Use the trusted Scoop shim or the per-user `ExecutablePath` in `HKCU\Software\nekoium\Allium`, refreshed on launch. After moving a portable folder, launch it once. No PATH changes, server setup or MCP required.
 
 ## Send large files without holding up your inbox

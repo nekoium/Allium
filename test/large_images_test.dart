@@ -151,6 +151,7 @@ void main() {
       await send.sync();
       final received = receiver.cards.single;
       expect(received.id, card.id);
+      expect(received.lookupName, isNull);
       expect(received.kind, 'image');
       final file = receiver.attachmentFile(received.file!);
       expect(await sha256.bind(file.openRead()).single, sha256.convert(image));
@@ -201,6 +202,11 @@ void main() {
       await platform.importStaged([entry]);
       expect(await file.exists(), isFalse);
       expect(sender.cards.single.kind, 'image');
+      expect(sender.cards.single.lookupName, 'photo');
+      expect(
+        CardRecord.fromJson(sender.cards.single.toJson()).lookupName,
+        'photo',
+      );
       final bad = await file.open(mode: FileMode.write);
       await bad.truncate(maxFileBytes + 1);
       await bad.close();

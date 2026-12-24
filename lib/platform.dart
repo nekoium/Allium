@@ -253,6 +253,7 @@ class PlatformServices with WindowListener, TrayListener {
           () => importFile(
             file,
             entry['name'] as String,
+            sourceName: entry['sourceName'] as String?,
             timestamp: (entry['started'] as num?)?.toDouble(),
             image: entry['image'] == true,
             staged: true,
@@ -267,11 +268,15 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> importFile(
     File file,
     String name, {
+    String? sourceName,
     bool image = false,
     bool staged = false,
     double? timestamp,
   }) async {
     final started = timestamp ?? store.clock();
+    // Display names supplied by share providers are untrusted, not paths.
+    final original = imageBasename(sourceName ?? name);
+    if (name.contains('/') || name.contains(r'\')) name = 'Allium-file';
     final length = await file.length();
     final isImage =
         image ||
@@ -287,7 +292,12 @@ class PlatformServices with WindowListener, TrayListener {
         if (bytes.length != length) {
           throw const FormatException('Image size changed');
         }
-        await _normalizeImage(bytes, name, timestamp: isIOS ? timestamp : null);
+        await _normalizeImage(
+          bytes,
+          name,
+          sourceName: original,
+          timestamp: isIOS ? timestamp : null,
+        );
         return;
       } on FormatException catch (error) {
         if (error.message != 'Unsupported image') rethrow;
@@ -296,6 +306,7 @@ class PlatformServices with WindowListener, TrayListener {
     await store.addAttachment(
       file,
       imagePreview: isImage,
+      imageName: original,
       name: name,
       timestamp: started,
       confirmedSize: length > maxFileBytes ? length : null,
@@ -318,17 +329,22 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> _normalizeImage(
     Uint8List bytes,
     String name, {
+    String? sourceName,
     double? timestamp,
   }) async {
     final normalized = await importImage(bytes);
     if (normalized.length <= maxFileBytes) {
-      await store.addInlineImage(normalized, timestamp: timestamp);
+      await store.addInlineImage(
+        normalized,
+        name: sourceName,
+        timestamp: timestamp,
+      );
       return;
     }
     // Even a smaller BMP can expand past the threshold during conversion.
     final png = p.setExtension(name, '.png');
     if (await _approve(png, normalized.length)) {
-      await store.addLargeImage(normalized, png);
+      await store.addLargeImage(normalized, png, sourceName: sourceName);
     }
   }
 

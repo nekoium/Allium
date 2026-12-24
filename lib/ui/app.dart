@@ -408,7 +408,9 @@ class _InboxPageState extends State<InboxPage> {
         ? all
         : all
               .where(
-                (c) => (c.text ?? c.name ?? '').toLowerCase().contains(keyword),
+                (c) => (c.text ?? c.lookupName ?? '').toLowerCase().contains(
+                  keyword,
+                ),
               )
               .toList();
     return ReorderableListView.builder(

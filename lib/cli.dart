@@ -79,7 +79,7 @@ class _Inbox {
     'timestamp': c.timestamp,
     'expires': c.timestamp + ttlMs,
     'pending': store.pending(c),
-    if (c.name != null) 'name': c.name,
+    if (c.lookupName != null) 'name': c.lookupName,
     if (c.text != null)
       'text': full ? c.text : String.fromCharCodes(c.text!.runes.take(120)),
   };
@@ -116,7 +116,7 @@ class _Inbox {
       (c) =>
           (type == null || c.kind == type) &&
           (since == null || c.timestamp >= since.millisecondsSinceEpoch) &&
-          (c.text ?? c.name ?? '').toLowerCase().contains(query),
+          (c.text ?? c.lookupName ?? '').toLowerCase().contains(query),
     );
     return {
       'cards': (limit == null ? matches : matches.take(limit))
@@ -147,6 +147,7 @@ class _Inbox {
       }
       for (final input in inputs) {
         final large = input.size > maxFileBytes;
+        final imageName = input.image ? p.basename(input.file.path) : null;
         if (input.image && !large) {
           final handle = await input.file.open();
           final bytes = await handle
@@ -155,12 +156,13 @@ class _Inbox {
           if (bytes.length != input.size) {
             throw const _Failure(5, 'source_changed');
           }
-          sent.add(card(await store.addImage(bytes)));
+          sent.add(card(await store.addImage(bytes, name: imageName)));
         } else {
           final record = await store.addAttachment(
             input.file,
             confirmedSize: large ? input.size : null,
             imagePreview: input.image,
+            imageName: imageName,
           );
           sent.add(card(store.cards.firstWhere((c) => c.id == record.id)));
         }

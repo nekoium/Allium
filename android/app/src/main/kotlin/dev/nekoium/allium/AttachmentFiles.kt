@@ -81,11 +81,12 @@ internal class AttachmentFiles(private val activity: MainActivity) {
         require(uri.scheme == "content") { "File provider unavailable" }
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
-        } ?: "Allium-file"
+        }
         val image = resolver.getType(uri)?.startsWith("image/") == true
         // Measure the actual staged bytes in Dart before asking to send.
         val staged = stage(uri, null)
-        return mapOf("path" to staged.absolutePath, "name" to name, "image" to image)
+        return mapOf("path" to staged.absolutePath, "name" to (name ?: "Allium-file"),
+            "sourceName" to name.orEmpty(), "image" to image)
     }
 
     fun storedFile(path: String): File {

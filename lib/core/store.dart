@@ -276,26 +276,34 @@ class CardStore {
         return card;
       });
 
-  Future<CardRecord> addImage(List<int> bytes) async =>
-      addInlineImage(await importImage(bytes));
+  Future<CardRecord> addImage(List<int> bytes, {String? name}) async =>
+      addInlineImage(await importImage(bytes), name: name);
 
-  Future<CardRecord> addInlineImage(List<int> bytes, {double? timestamp}) =>
-      _serial(() async {
-        final name = await _putImage(bytes);
-        final card = CardRecord(
-          id: const Uuid().v4(),
-          kind: 'image',
-          timestamp: timestamp ?? clock(),
-          revision: 1,
-          writer: deviceId,
-          image: name,
-        );
-        await _write(card);
-        changes.add(null);
-        return card;
-      });
+  Future<CardRecord> addInlineImage(
+    List<int> bytes, {
+    double? timestamp,
+    String? name,
+  }) => _serial(() async {
+    final blob = await _putImage(bytes);
+    final card = CardRecord(
+      id: const Uuid().v4(),
+      kind: 'image',
+      timestamp: timestamp ?? clock(),
+      revision: 1,
+      writer: deviceId,
+      image: blob,
+      imageName: imageBasename(name),
+    );
+    await _write(card);
+    changes.add(null);
+    return card;
+  });
 
-  Future<void> addLargeImage(List<int> bytes, String name) async {
+  Future<void> addLargeImage(
+    List<int> bytes,
+    String name, {
+    String? sourceName,
+  }) async {
     final staging = Directory(p.join(directory.path, 'staging'));
     await staging.create(recursive: true);
     final temp = File(p.join(staging.path, '${const Uuid().v4()}.tmp'));
@@ -307,6 +315,7 @@ class CardStore {
         staged: true,
         confirmedSize: bytes.length,
         imagePreview: true,
+        imageName: sourceName,
       );
     } finally {
       if (await temp.exists()) await temp.delete();
@@ -318,6 +327,7 @@ class CardStore {
     String? name,
     int? confirmedSize,
     bool imagePreview = false,
+    String? imageName,
     bool staged = false,
     double? timestamp,
   }) async {
@@ -359,6 +369,9 @@ class CardStore {
         timestamp: started,
         size: confirmedSize,
         imagePreview: imagePreview && confirmedSize != null,
+        imageName: imagePreview && confirmedSize != null
+            ? imageBasename(imageName)
+            : null,
         revision: 1,
         writer: deviceId,
         file: file,

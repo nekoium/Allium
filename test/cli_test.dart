@@ -106,6 +106,61 @@ void main() {
     expect(await File(p.join(root.path, 'unsafe')).exists(), isFalse);
   });
 
+  test('image names survive restart without becoming export paths', () async {
+    const name = '旅 🧅 [+] CAFÉ.PNG';
+    final dir = await Directory(p.join(root.path, 'private')).create();
+    final file = File(p.join(dir.path, name));
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+    );
+    await file.writeAsBytes(bytes);
+    final sent = (await call([
+      'send',
+      '--image',
+      file.absolute.path,
+    ]))['sent'].single;
+    expect(sent['name'], name);
+    expect(store.cards.single.canonical, isNot(contains('private')));
+    final legacy = await store.addImage(bytes);
+    await store.close();
+    store = CardStore(store.directory, store.deviceId, clock: () => now);
+    await store.open();
+    expect((await call(['get', legacy.id]))['card'], isNot(contains('name')));
+    expect((await call(['get', sent['id']]))['card'], sent);
+    expect(
+      (await call(['list', '--type', 'image']))['cards'],
+      contains(equals(sent)),
+    );
+    expect((await call(['search', '[+] café', '--type', 'image']))['cards'], [
+      sent,
+    ]);
+    expect((await call(['search', 'private']))['cards'], isEmpty);
+    final record = store.cards.firstWhere((c) => c.id == sent['id']);
+    expect(
+      p.basename((await store.exportAttachment(record)).path),
+      'Allium-${record.id}.png',
+    );
+    expect(
+      record.change(writer: store.deviceId, deleted: true).toJson(),
+      isNot(contains('imageName')),
+    );
+    for (final bad in [
+      42,
+      '../secret',
+      r'C:\secret\foo.jpg',
+      '',
+      'CON',
+      'x\n.png',
+    ]) {
+      final invalid = CardRecord.fromJson({
+        ...record.toJson(),
+        'imageName': bad,
+      });
+      expect(invalid.lookupName, isNull);
+      expect(invalid.image, record.image);
+    }
+  });
+
   test(
     'large files require consent and LAN; no CLI-only size threshold',
     () async {

@@ -28,6 +28,7 @@ Append `--json` last. The following are argument examples; replace placeholders 
 status --json
 list --type text --since 2026-01-02T12:00:00Z --limit 5 --json
 search report --type file --limit 3 --json
+search photo --type image --limit 3 --json
 get ID --json
 get ID --export "C:\Work\new copy.pdf" --json
 send --text "Meet at noon" --json
@@ -36,6 +37,7 @@ delete ID --yes --json
 ```
 
 - Start with `status` for mode, configured sync and local counts. It cannot prove connectivity. Request the smallest necessary result set. `list` and `search` return newest-first `cards` with IDs, text previews or filenames, pending state and Unix milliseconds. Filters are optional; types are `text`, `file`, `image`. Search is a literal case-insensitive substring of text or filename.
+- For images, `sent`, `cards` and `card` can include `name`: the original basename, shared with updated peers. Older peers may omit it. Legacy cards, unnamed clipboard pixels or shares without a safe source name may have no `name`; use the ID instead. Never infer a path, format or export destination from the name. A converted image can have a different format.
 - `get` returns `card` with full text or attachment metadata. Export only to a user-approved **new file** in an existing directory. Do not open the result. Pending attachments must finish first.
 - Each path needs its own flag. For files over 20 MiB, explain the size and sharing scope and obtain specific approval before appending `--confirm-large` before `--json`. Large transfers require LAN mode and capable peers; large images use file transfer. `sent` means locally stored, **not delivered**. A failed batch can include already committed `sent` entries; never blindly retry.
 - Use a full ID from the local inbox. Confirm the exact card with the user before `delete ID --yes`; deletion propagates via normal sync. No bulk deletion.

@@ -75,6 +75,29 @@ void main() {
     expect(store.cards, isEmpty);
   });
 
+  test('only explicit source names survive staged and pixel imports', () async {
+    final platform = PlatformServices(store);
+    addTearDown(platform.dispose);
+    await platform.importClipboardImage(bmp());
+    expect(store.cards.single.lookupName, isNull);
+    for (final source in ['旅.bmp', '', '../dir/secret.bmp']) {
+      final file = await File('${directory.path}/stage.tmp')
+          .writeAsBytes(bmp());
+      await platform.importStaged([
+        {
+          'path': file.path,
+          'name': 'fallback.bmp',
+          'sourceName': source,
+          'image': true,
+        },
+      ]);
+    }
+    expect(
+      store.cards.map((c) => c.lookupName),
+      unorderedEquals([null, null, null, '旅.bmp']),
+    );
+  });
+
   test('approved formats keep original bytes', () async {
     final bytes = [137, 80, 78, 71, 13, 10, 26, 10];
     final card = await store.addImage(bytes);
@@ -100,6 +123,7 @@ void main() {
     await platform.paste();
     expect(calls, ['clipboardFiles']);
     expect(store.cards.single.image, endsWith('.png'));
+    expect(store.cards.single.lookupName, 'copied.bmp');
     await platform.dispose();
   });
 
