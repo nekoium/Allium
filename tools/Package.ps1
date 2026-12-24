@@ -26,7 +26,7 @@ try {
     Copy-Item "$release/*" $folder -Recurse
     # Release symbols stay local; include only runtime files in the archive.
     Get-ChildItem $folder -Recurse -File -Include *.pdb,*.ilk,*.exp,*.lib | Remove-Item
-    Copy-Item README.md,LICENSE $folder
+    Copy-Item README.md,LICENSE,SKILL.md $folder
     New-Item -ItemType Directory -Path "$folder/assets" | Out-Null
     Copy-Item assets/allium.svg "$folder/assets/"
 

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct InboxImport: Codable {
   let started: Double
   let name: String
+  let sourceName: String?
   let image: Bool
   let text: String?
 
@@ -44,7 +45,9 @@ struct InboxImport: Codable {
           name = provider.suggestedName ?? file.lastPathComponent
           if (name as NSString).pathExtension.isEmpty, let ext = type.preferredFilenameExtension { name += ".\(ext)" }
         } else if text?.isEmpty != false { throw CocoaError(.fileReadUnknown) }
-        let metadata = InboxImport(started: started, name: name, image: type.conforms(to: .image), text: text)
+        // The provider's temporary URL and any inferred extension are not source metadata.
+        let metadata = InboxImport(started: started, name: name, sourceName: provider.suggestedName,
+                                   image: type.conforms(to: .image), text: text)
         try JSONEncoder().encode(metadata).write(to: staging.appendingPathComponent("metadata"))
         try files.moveItem(at: staging, to: ready)
         completion(ready)

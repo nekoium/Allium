@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "cli.h"
 
 #include <optional>
 #include <shellapi.h>
@@ -220,9 +221,11 @@ bool FlutterWindow::OnCreate() {
       &flutter::StandardMethodCodec::GetInstance());
   native_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "showFloatingWindow") {
+      PrepareForOpen();
       UpdateFloatingWindow(GetHandle(), WindowRequest::Show);
       result->Success();
     } else if (call.method_name() == "toggleFloatingWindow") {
+      PrepareForOpen();
       UpdateFloatingWindow(GetHandle(), WindowRequest::Toggle);
       result->Success();
     } else if (call.method_name() == "hideIfExternal") {
@@ -305,6 +308,7 @@ bool FlutterWindow::OnCreate() {
       if (status == ERROR_SUCCESS) result->Success();
       else result->Error("startup", "Cannot change startup registration", flutter::EncodableValue(static_cast<int>(status)));
     } else if (call.method_name() == "initNotifications") {
+      if (!native_ready_) StartCliServer(GetHandle(), CurrentSid());
       native_ready_ = true;
       result->Success();
       if (activation_pending_) PostMessageW(GetHandle(), kAlliumActivateMessage, 0, 0);
@@ -342,7 +346,11 @@ bool FlutterWindow::OnCreate() {
       result->NotImplemented();
     }
   });
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  // Flutter requests SetFocus on its own child as the first routes mount.
+  // A hidden parent alone does not prevent this from taking foreground.
+  HWND view = flutter_controller_->view()->GetNativeWindow();
+  if (start_hidden_) EnableWindow(view, FALSE);
+  SetChildContent(view);
   DragAcceptFiles(GetHandle(), TRUE);
 
   if (!start_hidden_) {
@@ -355,6 +363,14 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+void FlutterWindow::PrepareForOpen() {
+  if (!start_hidden_) return;
+  start_hidden_ = false;
+  HWND view = flutter_controller_->view()->GetNativeWindow();
+  EnableWindow(view, TRUE);
+  if (GetActiveWindow() == GetHandle()) SetFocus(view);
 }
 
 void FlutterWindow::OnDestroy() {
@@ -375,6 +391,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kCliMessage && native_channel_) {
+    DispatchCli(*native_channel_);
+    return 0;
+  }
   if (message == WM_DESTROY && hotkey_registered_) {
     UnregisterHotKey(hwnd, kToggleHotkey);
     hotkey_registered_ = false;
@@ -408,10 +428,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // Handle our activation and balloon click before tray_manager consumes its message.
   if (message == kAlliumActivateMessage ||
       (message == kTrayMessage && wparam == kTrayId && lparam == NIN_BALLOONUSERCLICK)) {
-    UpdateFloatingWindow(hwnd, WindowRequest::Show);
+    // On the first explicit open, let Dart finish deferred window setup
+    // before showing. Later activations restore synchronously as before.
+    if (!start_hidden_) UpdateFloatingWindow(hwnd, WindowRequest::Show);
     if (message == kAlliumActivateMessage && !native_ready_) {
       activation_pending_ = true;
     } else if (native_channel_) {
+      if (start_hidden_) native_channel_->InvokeMethod("showWindow", nullptr);
       const char* reason = message == kAlliumActivateMessage ? "open" :
           (pairing_balloon_ ? "pairing" : "open");
       activation_pending_ = false;

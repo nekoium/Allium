@@ -172,7 +172,7 @@ import UniformTypeIdentifiers
       } else {
         let path = directory.appendingPathComponent("payload").path
         services.channel.invokeMethod("importFiles", arguments: [["path": path, "name": metadata.name,
-          "started": metadata.started, "image": metadata.image]], result: cleanup)
+          "started": metadata.started, "image": metadata.image, "sourceName": metadata.sourceName ?? ""]], result: cleanup)
       }
     } catch { cleanup(nil); services.channel.invokeMethod("importError", arguments: nil) }
   }

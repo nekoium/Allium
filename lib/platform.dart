@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'cli.dart';
 import 'core/image_import.dart';
 import 'core/model.dart';
 import 'core/notifications.dart';
@@ -80,7 +81,9 @@ class PlatformServices with WindowListener, TrayListener {
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
-      if (call.method == 'canHideOnBlur' && isMac) {
+      if (call.method == 'cli' && isWindows) {
+        return runCli(store, (call.arguments as List).cast<String>());
+      } else if (call.method == 'canHideOnBlur' && isMac) {
         return canHideOnBlur;
       } else if (call.method == 'backgroundChanged') {
         events.add('systemChanged');
@@ -115,17 +118,7 @@ class PlatformServices with WindowListener, TrayListener {
       await windowManager.ensureInitialized();
       _desktopReady = true;
       windowManager.addListener(this);
-      await windowManager.waitUntilReadyToShow(
-        const WindowOptions(
-          size: Size(380, 548),
-          minimumSize: Size(340, 400),
-          center: true,
-          title: 'Allium',
-          backgroundColor: Color(0xFFF8F7FA),
-          skipTaskbar: true,
-          titleBarStyle: TitleBarStyle.hidden,
-        ),
-      );
+      if (!startHidden) await _prepareWindow();
       await windowManager.setPreventClose(true);
       if (!startHidden) await show();
       try {
@@ -250,6 +243,7 @@ class PlatformServices with WindowListener, TrayListener {
           () => importFile(
             file,
             entry['name'] as String,
+            sourceName: entry['sourceName'] as String?,
             timestamp: (entry['started'] as num?)?.toDouble(),
             image: entry['image'] == true,
             staged: true,
@@ -264,11 +258,15 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> importFile(
     File file,
     String name, {
+    String? sourceName,
     bool image = false,
     bool staged = false,
     double? timestamp,
   }) async {
     final started = timestamp ?? store.clock();
+    // Display names supplied by share providers are untrusted, not paths.
+    final original = imageBasename(sourceName ?? name);
+    if (name.contains('/') || name.contains(r'\')) name = 'Allium-file';
     final length = await file.length();
     final isImage =
         image ||
@@ -284,7 +282,12 @@ class PlatformServices with WindowListener, TrayListener {
         if (bytes.length != length) {
           throw const FormatException('Image size changed');
         }
-        await _normalizeImage(bytes, name, timestamp: isIOS ? timestamp : null);
+        await _normalizeImage(
+          bytes,
+          name,
+          sourceName: original,
+          timestamp: isIOS ? timestamp : null,
+        );
         return;
       } on FormatException catch (error) {
         if (error.message != 'Unsupported image') rethrow;
@@ -293,6 +296,7 @@ class PlatformServices with WindowListener, TrayListener {
     await store.addAttachment(
       file,
       imagePreview: isImage,
+      imageName: original,
       name: name,
       timestamp: started,
       confirmedSize: length > maxFileBytes ? length : null,
@@ -315,17 +319,22 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> _normalizeImage(
     Uint8List bytes,
     String name, {
+    String? sourceName,
     double? timestamp,
   }) async {
     final normalized = await importImage(bytes);
     if (normalized.length <= maxFileBytes) {
-      await store.addInlineImage(normalized, timestamp: timestamp);
+      await store.addInlineImage(
+        normalized,
+        name: sourceName,
+        timestamp: timestamp,
+      );
       return;
     }
     // Even a smaller BMP can expand past the threshold during conversion.
     final png = p.setExtension(name, '.png');
     if (await _approve(png, normalized.length)) {
-      await store.addLargeImage(normalized, png);
+      await store.addLargeImage(normalized, png, sourceName: sourceName);
     }
   }
 
@@ -597,10 +606,38 @@ class PlatformServices with WindowListener, TrayListener {
 
   // Each request runs in one native UI-thread turn, including the foreground
   // check. A queued blur must not hide a window that has since reactivated.
-  Future<void> show() => native.invokeMethod<void>('showFloatingWindow');
+  Future<void> show() => _openWindow('showFloatingWindow');
 
   Future<void> toggle() async {
-    if (!modal) await native.invokeMethod<void>('toggleFloatingWindow');
+    if (!modal) await _openWindow('toggleFloatingWindow');
+  }
+
+  // The Windows plugin uses activating SetWindowPos calls for the title bar,
+  // size and centering. Defer these until an explicit open on a tray launch.
+  Future<void>? _preparing;
+  bool _prepared = false;
+  Future<void> _prepareWindow() async {
+    await windowManager.waitUntilReadyToShow(
+      const WindowOptions(
+        size: Size(380, 548),
+        minimumSize: Size(340, 400),
+        center: true,
+        title: 'Allium',
+        backgroundColor: Color(0xFFF8F7FA),
+        skipTaskbar: true,
+        titleBarStyle: TitleBarStyle.hidden,
+      ),
+    );
+    _prepared = true;
+  }
+
+  Future<void> _openWindow(String method) async {
+    if (Platform.isWindows && !_prepared) {
+      await (_preparing ??= _prepareWindow().whenComplete(
+        () => _preparing = null,
+      ));
+    }
+    await native.invokeMethod<void>(method);
   }
 
   @override

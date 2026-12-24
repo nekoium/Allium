@@ -35,6 +35,11 @@ String safeFileName(String name) {
   return 'Allium-file';
 }
 
+// Source metadata is never an export path. Ignore malformed optional fields
+// without making an otherwise usable legacy card unreadable.
+String? imageBasename(Object? value) =>
+    value is String && validFileName(value) ? value : null;
+
 class CardRecord {
   const CardRecord({
     required this.id,
@@ -47,6 +52,7 @@ class CardRecord {
     this.file,
     this.size,
     this.imagePreview = false,
+    this.imageName,
     this.name,
     this.deleted = false,
   });
@@ -57,6 +63,10 @@ class CardRecord {
   // Large images use the resumable file protocol. Older peers simply save the
   // original file. Only a local, verified and decodable blob gets image UI.
   final bool imagePreview;
+  // Keep the required file transport/export name separate: a converted PNG
+  // may have started as a BMP, or come from anonymous clipboard pixels.
+  final String? imageName;
+  String? get lookupName => image != null || imagePreview ? imageName : name;
   CardRecord asImage() => CardRecord(
     id: id,
     kind: 'image',
@@ -67,6 +77,7 @@ class CardRecord {
     name: name,
     size: size,
     imagePreview: true,
+    imageName: imageName,
   );
   final double timestamp;
   final int revision;
@@ -82,6 +93,7 @@ class CardRecord {
     'writer': writer,
     if (!deleted && text != null) 'text': text,
     if (!deleted && image != null) 'image': image,
+    if (!deleted && imageName != null) 'imageName': imageName,
     if (!deleted && file != null) 'file': file,
     if (!deleted && name != null) 'name': name,
     if (!deleted && size != null) 'size': size,
@@ -130,6 +142,7 @@ class CardRecord {
         })) {
       throw const FormatException('Invalid card content');
     }
+    final preview = size != null && value['imagePreview'] == true;
     return CardRecord(
       id: value['id'],
       kind: value['kind'],
@@ -140,7 +153,10 @@ class CardRecord {
       image: !deleted && kind == 'image' ? image as String : null,
       file: !deleted && kind == 'file' ? file as String : null,
       size: size as int?,
-      imagePreview: size != null && value['imagePreview'] == true,
+      imagePreview: preview,
+      imageName: !deleted && (kind == 'image' || preview)
+          ? imageBasename(value['imageName'])
+          : null,
       name: !deleted && kind == 'file' ? name as String : null,
       deleted: deleted,
     );
@@ -162,12 +178,30 @@ class CardRecord {
     file: (deleted ?? this.deleted) ? null : file,
     size: (deleted ?? this.deleted) ? null : size,
     imagePreview: imagePreview,
+    imageName: (deleted ?? this.deleted) ? null : imageName,
     name: (deleted ?? this.deleted) ? null : name,
     deleted: deleted ?? this.deleted,
   );
 }
 
 CardRecord winner(CardRecord a, CardRecord b) {
+  final result = _winner(a, b);
+  // An old peer may reorder an image without understanding its basename.
+  // Never transfer metadata between distinct cards, blobs or tombstones.
+  if (result.imageName == null &&
+      !result.deleted &&
+      a.id == b.id &&
+      ((a.image != null && a.image == b.image) ||
+          (a.imagePreview && b.imagePreview && a.file == b.file))) {
+    final known = a.imageName ?? b.imageName;
+    if (known != null) {
+      return CardRecord.fromJson({...result.toJson(), 'imageName': known});
+    }
+  }
+  return result;
+}
+
+CardRecord _winner(CardRecord a, CardRecord b) {
   // Deletion is absorbing: an offline edit must never revive a removed card.
   if (a.deleted != b.deleted) return a.deleted ? a : b;
   final revision = a.revision.compareTo(b.revision);

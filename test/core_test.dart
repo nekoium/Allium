@@ -241,11 +241,24 @@ void main() {
       base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
       ),
+      name: '旅 🧅.png',
     );
     final sync = PeerSync(a);
     await sync.sync();
     expect(b.cards.map((c) => c.id), contains(text.id));
     expect(await c.imageFile(image.image!).exists(), isTrue);
+    expect(c.cards.singleWhere((r) => r.id == image.id).lookupName, '旅 🧅.png');
+    final folder = DirectorySyncFolder(Directory('${temp.path}/shared-images'));
+    await syncFolder(c, folder);
+    final d = await store('d');
+    await syncFolder(d, folder);
+    expect(d.cards.singleWhere((r) => r.id == image.id).lookupName, '旅 🧅.png');
+    final old = CardRecord.fromJson(image.toJson()..remove('imageName'));
+    final moved = old.change(writer: b.deviceId, timestamp: now - 1);
+    for (final result in [winner(moved, image), winner(image, moved)]) {
+      expect(result.timestamp, now - 1);
+      expect(result.lookupName, '旅 🧅.png');
+    }
     await sync.sync();
     expect(c.cards.map((c) => c.text), contains('from B'));
     await a.delete(text.id);

@@ -246,7 +246,9 @@ void Win32Window::SetChildContent(HWND content) {
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
-  SetFocus(child_content_);
+  // A tray-only launch must not activate an invisible parent. WM_ACTIVATE
+  // forwards focus when the user actually opens the inbox.
+  if (GetActiveWindow() == window_handle_) SetFocus(child_content_);
 }
 
 RECT Win32Window::GetClientArea() {
