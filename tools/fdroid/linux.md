@@ -1,6 +1,6 @@
 # Isolated Linux rehearsal
 
-These are upstream packaging experiments, not F-Droid CI or approval. The disabled metadata targets the #60 merge, **not** a release. PR #65 initially used hosted `qr_code_scanner_plus` (`de26377eae2696b32a9ce0002f5acfdd2de5f7fb`); the later probe instead uses patched source in the app repository. These unmerged candidates are not the recipe pin. Repeat all checks on the selected integrated commit.
+These are upstream packaging experiments, not F-Droid CI or approval. The disabled metadata targets the #65 merge `701cdb1ab849b4911bd0b79c94bbdb047637ffcb`, **not** a release. It includes the patched scanner source in the app repository. Earlier probes below are controls only. Recheck after #61 and again on the selected release tag.
 
 ## Toolchain receipts
 
@@ -26,22 +26,25 @@ A raw 37.0 platform ZIP alone failed AGP resolution (`Failed to find target with
 
 ## Source checks
 
-`fdroid lint dev.nekoium.allium` returned 0 for the disabled baseline and a separate disposable copy without `disable`. A local disabled probe with only the commit and hold text changed to identify PR #65 also passed. These were metadata-only checks. The source scan used `fdroidserver.scanner.scan_source` with built-in signatures, default build rules and no ignore list, on disposable trees before fetching dependencies:
+`fdroid lint dev.nekoium.allium` returned 0 for the #65 merge, the historical #60 baseline and separate disposable copies without `disable`. A local disabled probe with only the commit and hold text changed to identify PR #65 also passed. These were metadata-only checks. The source scan used `fdroidserver.scanner.scan_source` with built-in signatures, default build rules and no ignore list, on disposable trees before fetching dependencies:
 
 | Source | Unprepared | Prepared checkout | Prepared #49 export |
 | --- | --- | --- | --- |
 | `06720516` | 1 | 0 | 0 |
 | `de26377e` | 1 | 0 | 0 |
+| `701cdb1a` | Not measured | 0 | 0 |
 
 To repeat the prepared scans, run `python3 /path/to/Allium/tools/fdroid/check.py --linux-scan /absolute/new/scan-directory` from the disposable lint workspace with fdroidserver installed. The helper never executes commands from the YAML. It mirrors the checked removal and export rule in a new clone and scans both source trees. The prepared Git ZIPs had SHA-256 `f4744086c9da18c7c8d4a8b86acc128afcc5e95a2d2a298351f96919ad136fb7` (#60) and `f9c6852552f6edf3f6923cad21d891937b40ef1b3634306d40b3f370dedd69ad` (#65 probe).
 
 The sole finding on each original export was `gzip file archive` at `tools/android_verify/evidence/comparisons.json.gz` (SHA-256 `716012ad072175ecac9e0f6db385948ed38e6da3774f331ed7bb7bea4dbef2cf`). Decompression and JSON parsing confirmed five comparison reports, not runtime inputs. The recipe removes **only** that historical evidence from the checkout and sets a local Git `export-ignore` attribute for the same path in the disposable clone. This matters because #49 builds committed HEAD. Checked that `git -c core.autocrlf=true archive --format=zip HEAD` no longer includes the report. No upstream deletion or scanner exception. A clean source scan missed the old ML Kit dependency too: it cannot replace checks of resolved plugins, Maven inputs or packaged code.
 
-For PR #65, independently checked all 90 hosted Pub archive SHA-256 values against its committed lock (pub.dev or Flutter China mirror). Regenerating `inventory.py` in the probe changed only `mobile_scanner` → `qr_code_scanner_plus` 2.5.0. No candidate inventory replaces the baseline snapshot until integration.
+For the initial `de26377e` probe, independently checked all 90 hosted Pub archive SHA-256 values against its committed lock (pub.dev or Flutter China mirror). The 89 unchanged hosted dependencies remain in the #65 merge; the scanner is no longer hosted.
 
 ### Patched path dependency
 
-The newer unmerged probe `d054730cfdc7557b71daea5510fb1c1437eeb909` and its main refresh `17b438c8230ef49eefc114e8488382b17d4f4faf` have the same lock and scanner tree (`afeb4d52e1e59519eae25e309a2bbc9232b5c158`). Both passed disposable metadata lint and prepared checkout/export scans. Their prepared ZIP SHA-256 values were `9b2c01eda2942a258fbbf207e0e7ff1f5b1e5480c6e5f1f1b8269c0f27b88dc4` and `32283affc857a7b3bcbf4359445c981872b9b123d9cc071d9afe4865f9c9d83a`, respectively.
+The merged pin reproduces the same 95-row inventory and scanner tree as both path-dependency probes. `flutter pub get --enforce-lockfile` passed without a lock change. The prepared #65 merge ZIP SHA-256 is `c88fe6652b023ba249d9cbe93d2fc639f3210ee6d71e6e436ec413fd565904e3`. Six `tools/fdroid` and six `tools/android_verify` unit tests passed.
+
+The earlier probe `d054730cfdc7557b71daea5510fb1c1437eeb909` and its main refresh `17b438c8230ef49eefc114e8488382b17d4f4faf` have the same lock and scanner tree (`afeb4d52e1e59519eae25e309a2bbc9232b5c158`). Both passed disposable metadata lint and prepared checkout/export scans. Their prepared ZIP SHA-256 values were `9b2c01eda2942a258fbbf207e0e7ff1f5b1e5480c6e5f1f1b8269c0f27b88dc4` and `32283affc857a7b3bcbf4359445c981872b9b123d9cc071d9afe4865f9c9d83a`, respectively.
 
 - Compared the selected upstream files in the `qr_code_scanner_plus` 2.5.0 Pub archive (SHA-256 `f5565688d37aac4af50eb8374b3fb3f0866987b982f33bf05fcfe742af849312`) with the import at `65c596dee347d415537ce29c34d312fb199f44fc` per the candidate's `docs/ANDROID-SCANNER.md`: byte-identical. The local lifecycle changes affect `QRView.kt`, `QrActivityLifecycleCallbacks.kt`, `QRView.swift` and `qr_code_scanner.dart`. The upstream archive digest does **not** identify the patched tree.
 - Both regenerated inventories contain 89 hosted, five SDK and one local package. `inventory.py` recognizes only the reviewed relative path `third_party/qr_code_scanner_plus`, checks the name and version against its own manifest and pins the original Julius Canute BSD-2-Clause notice (`29ebfdaaffe25beb2bbeea9978fd11923376ff764bdced451a000d7523e8b4be`). Keep its copyright, conditions and disclaimer in source and in distributed notices. The app's MIT license does not replace it.

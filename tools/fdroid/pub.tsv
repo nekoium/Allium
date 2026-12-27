@@ -41,7 +41,6 @@ material_color_utilities	0.13.0	transitive	pub.dev	Apache-2.0-like	d103f246ef4c1
 material_ui	1.11.1	direct main	pub.dev	BSD-like	420f7739f169097f0aad1242045169cd643c8f1d94e62866fad265ae4c369b7d
 menu_base	0.1.1	transitive	pub.dev	MIT-like	ba4e169ea320a2e6940f6c812aa87cc490580c7de500477256073764cc04baf0
 meta	1.19.0	transitive	pub.dev	BSD-like	b71519245009a3b8f126196a5408ec031e216e8e0d985085958c6543f82a8a2a
-mobile_scanner	7.5.0	direct main	pub.dev	BSD-like	339ba81aabe6518f26ab5c9d2f76ca1732349360ba18d61bb93acb694dee7afe
 objective_c	9.6.4	transitive	pub.dev	BSD-like	1cda25a8de6880c5338de0b4a06ee89e8537c213eb1379c16a4c035bfd198b5c
 package_config	3.0.0	transitive	pub.dev	BSD-like	0371d1da6a57fb791db29d29b95333429205f51f3cb2eb3a0c12d91838a38744
 pasteboard	0.4.0	direct main	pub.dev	Apache-2.0-like	c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
@@ -58,6 +57,7 @@ platform	3.2.0	transitive	pub.dev	BSD-like	143839f62c9b7f88143ea9f688361c2705088
 plugin_platform_interface	2.1.8	transitive	pub.dev	BSD-like	89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9
 pub_semver	2.2.1	transitive	pub.dev	BSD-like	3c32b53167c7dae9190c38dab5dd9fe1789c53623ebc7d1babcb29914c5b3f16
 qr	3.0.3	direct main	pub.dev	BSD-like	1d6c0bc8208cd835577eeb9195dc646f092728b62803abd60c404d984524abf7
+qr_code_scanner_plus	2.5.0	direct main	third_party/qr_code_scanner_plus	BSD-2-Clause	29ebfdaaffe25beb2bbeea9978fd11923376ff764bdced451a000d7523e8b4be
 record_use	1.1.1	transitive	pub.dev	BSD-like	1cda25a8de6880c5338de0b4a06ee89e8537c213eb1379c16a4c035bfd198b5c
 screen_retriever	0.2.2	transitive	pub.dev	MIT-like	4c275c4e1ab3ffb97508c3c66a87db1c6e4f5d0233205fff8ca57ac35d20199f
 screen_retriever_linux	0.2.2	transitive	pub.dev	MIT-like	4c275c4e1ab3ffb97508c3c66a87db1c6e4f5d0233205fff8ca57ac35d20199f

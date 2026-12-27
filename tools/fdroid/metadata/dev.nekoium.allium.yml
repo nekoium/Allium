@@ -18,8 +18,8 @@ Repo: https://github.com/nekoium/Allium.git
 Builds:
   - versionName: 0.2.4
     versionCode: 8
-    disable: Review only; contains ML Kit and Play services pending Allium issue 48
-    commit: 06720516e8e89be3f2d419a6ee401e3c738ff731
+    disable: Review only; pending transport integration, release tag and final audit
+    commit: 701cdb1ab849b4911bd0b79c94bbdb047637ffcb
     output: out/a/unsigned.apk
     srclibs:
       - flutter@ae9b586f34a8443573f82ef57c3bf914a908cbf7
