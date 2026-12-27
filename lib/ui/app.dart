@@ -500,8 +500,8 @@ class _InboxPageState extends State<InboxPage> {
               code,
               semanticsLabel: 'Verification code $code',
               style: const TextStyle(
-                fontSize: 28,
-                letterSpacing: 3,
+                fontSize: 16,
+                letterSpacing: 1,
                 color: plum,
               ),
             ),
@@ -527,11 +527,10 @@ class _InboxPageState extends State<InboxPage> {
                 onPressed: () => app.run(pairing.cancel),
                 child: Text(session.incoming ? 'Reject' : 'Cancel'),
               ),
-              if (session.incoming)
-                TextButton(
-                  onPressed: session.allowed ? null : pairing.allow,
-                  child: const Text('Allow'),
-                ),
+              TextButton(
+                onPressed: session.allowed ? null : pairing.allow,
+                child: const Text('Allow'),
+              ),
             ],
           ),
         ],
@@ -570,6 +569,16 @@ String userMessage(Object error) {
     String() => error,
     _ => null,
   };
+  if (error is PlatformException && error.code == 'identity' ||
+      error is StateError &&
+          const {
+            'Protected identity missing',
+            'Cannot access protected Allium identity',
+            'Identity verification failed',
+          }.contains(error.message) ||
+      reason == 'Cannot restore this device identity') {
+    return 'Cannot open the device identity. Restore access to the original account and app files, then restart Allium.';
+  }
   if (error is LowSpace || reason == const LowSpace().toString()) {
     return 'Not enough space';
   }
@@ -589,6 +598,7 @@ String userMessage(Object error) {
     return 'Connection lost';
   }
   const safe = {
+    'Choose a separate sync folder',
     'Cannot open link',
     'Unsupported image',
     'Folder files cannot exceed 20 MiB',
@@ -596,6 +606,9 @@ String userMessage(Object error) {
     'Large files require LAN mode',
     'Cannot import file',
     'Invalid Allium QR',
+    'Update Allium on both devices and scan again',
+    'Check device identity and update Allium on both devices',
+    'Remove the old device before pairing again',
     'Pairing expired',
     'This is your device',
     'Too many peers',

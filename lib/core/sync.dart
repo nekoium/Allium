@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import 'identity.dart';
 import 'model.dart';
 import 'space.dart';
 import 'store.dart';
@@ -50,7 +52,7 @@ class _PeerConnection {
   _PeerConnection(this.peer, this.address);
   final Peer peer;
   final String address;
-  final client = HttpClient()
+  late final client = pinnedClient(peer.pin)
     ..connectionTimeout = const Duration(seconds: 3)
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
@@ -369,6 +371,7 @@ class PeerSync extends ChangeNotifier {
 
   String _reason(Object error) => switch (error) {
     TimeoutException() => 'Timed out',
+    TlsException() => 'Check identity or update both devices',
     SocketException() => 'Unreachable',
     HttpException() => error.message,
     FormatException() => 'Invalid response',
@@ -430,13 +433,18 @@ class PeerSync extends ChangeNotifier {
 
   Future<void> start({InternetAddress? address, int? port}) async {
     try {
-      _server = await HttpServer.bind(
+      _server = await HttpServer.bindSecure(
         address ?? InternetAddress.anyIPv4,
-        port ?? 9527,
+        port ?? store.config.port,
+        store.identity.context,
       );
     } on SocketException {
       if (port != null) rethrow;
-      _server = await HttpServer.bind(address ?? InternetAddress.anyIPv4, 0);
+      _server = await HttpServer.bindSecure(
+        address ?? InternetAddress.anyIPv4,
+        0,
+        store.identity.context,
+      );
     }
     _server!.listen((request) {
       unawaited(_serve(request));
@@ -448,10 +456,13 @@ class PeerSync extends ChangeNotifier {
     final resume = large && request.headers.value(_resume) == '1';
     bool accepts(int size) => large && (resume || size <= _legacyLimit);
     try {
-      if (request.uri.path.startsWith('/v1/pair/') && pairingHandler != null) {
+      if (request.uri.path.startsWith('/v2/pair/') && pairingHandler != null) {
         await pairingHandler!(request);
-      } else if (request.headers.value(HttpHeaders.authorizationHeader) !=
-          'Bearer ${store.config.key}') {
+      } else if (!store.config.peers.any(
+        (peer) =>
+            request.headers.value(HttpHeaders.authorizationHeader) ==
+            'Bearer ${peer.key}',
+      )) {
         request.response.statusCode = HttpStatus.unauthorized;
       } else if (request.uri.path == '/v1/records' && request.method == 'GET') {
         request.response.headers.contentType = ContentType.json;
@@ -904,6 +915,18 @@ class DirectorySyncFolder implements SyncFolder {
 }
 
 Future<void> syncFolder(CardStore store, SyncFolder folder) async {
+  if (folder is DirectorySyncFolder) {
+    await folder.directory.create(recursive: true);
+    final root = await folder.directory.resolveSymbolicLinks();
+    final local = await store.directory.resolveSymbolicLinks();
+    final privatePath = await store.privateFile.resolveSymbolicLinks();
+    if (p.equals(root, local) ||
+        p.isWithin(root, local) ||
+        p.isWithin(local, root) ||
+        p.isWithin(root, privatePath)) {
+      throw const FormatException('Choose a separate sync folder');
+    }
+  }
   final incoming = <CardRecord>[];
   final retained = <String>{};
   for (final name in await folder.list('cards')) {
@@ -945,16 +968,27 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
     }
   }
   await store.merge(incoming);
-  // Preserve other devices' settings without adopting them on this device.
-  final configBytes = await folder.read('config.json');
-  Map<String, dynamic> config = {};
-  if (configBytes != null) {
-    config = Map<String, dynamic>.from(jsonDecode(utf8.decode(configBytes)));
+  // No settings are imported or published. Remove only recognizable legacy
+  // Allium maps, including copies reintroduced by an older client.
+  final legacy = await folder.read('config.json');
+  if (legacy != null) {
+    try {
+      final data = jsonDecode(utf8.decode(legacy));
+      if (data is Map<String, dynamic> &&
+          data.isNotEmpty &&
+          data.entries.every(
+            (e) =>
+                idPattern.hasMatch(e.key) &&
+                e.value is Map &&
+                e.value['peers'] is List &&
+                e.value['key'] is String,
+          )) {
+        await folder.delete('config.json');
+      }
+    } on FormatException {
+      // Unknown files are not ours to delete.
+    }
   }
-  config[store.deviceId] = store.config.toJson();
-  final ownConfig = File('${store.directory.path}/config.json');
-  await atomicWrite(ownConfig, utf8.encode(jsonEncode(config)));
-  await folder.write('config.json', utf8.encode(jsonEncode(config)));
   for (final card in store.records) {
     if (!card.deleted &&
         card.image != null &&

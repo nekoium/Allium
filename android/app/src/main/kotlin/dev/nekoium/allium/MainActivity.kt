@@ -125,6 +125,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        IdentityProtection.register(flutterEngine.dartExecutor.binaryMessenger, noBackupFilesDir.absolutePath)
         FlutterEngineCache.getInstance().put("allium", flutterEngine)
         filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
         filesChannel!!.setMethodCallHandler { call, result ->

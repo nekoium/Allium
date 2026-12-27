@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'controller.dart';
+import 'core/identity.dart';
 import 'core/model.dart';
 import 'core/store.dart';
 import 'platform.dart';
@@ -26,14 +27,18 @@ Future<AppController> _open({required bool startHidden}) async {
     await support.create(recursive: true);
     await native.invokeMethod<void>('excludeBackup', support.path);
   }
-  final store = await openInbox(support);
+  final local = await privateDirectory(support);
+  final store = await openInbox(support, privateDirectory: local);
   return AppController(
     store,
     PlatformServices(store, startHidden: startHidden),
   );
 }
 
-Future<CardStore> openInbox(Directory support) async {
+Future<CardStore> openInbox(
+  Directory support, {
+  Directory? privateDirectory,
+}) async {
   final identity = File(p.join(support.path, 'device-id'));
   await support.create(recursive: true);
   String deviceId;
@@ -46,7 +51,13 @@ Future<CardStore> openInbox(Directory support) async {
     deviceId = const Uuid().v4();
     await identity.writeAsString(deviceId, flush: true);
   }
-  final store = CardStore(Directory(p.join(support.path, 'Allium')), deviceId);
+  final store = CardStore(
+    Directory(p.join(support.path, 'Allium')),
+    deviceId,
+    privateFile: File(
+      p.join((privateDirectory ?? support).path, 'identity.v2'),
+    ),
+  );
   if (Platform.isAndroid) {
     store.space.adjust = (bytes) async =>
         await native.invokeMethod<bool>('reserveBytes', bytes) == true;

@@ -6,14 +6,26 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import 'identity.dart';
 import 'image_import.dart';
 import 'model.dart';
 import 'partial.dart';
 import 'space.dart';
 
 class CardStore {
-  CardStore(this.directory, this.deviceId, {double Function()? clock})
-    : clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch.toDouble());
+  CardStore(
+    this.directory,
+    this.deviceId, {
+    double Function()? clock,
+    this.protect = protectIdentity,
+    File? privateFile,
+  }) : privateFile = privateFile ?? File(p.join(directory.path, '.identity')),
+       clock =
+           clock ?? (() => DateTime.now().millisecondsSinceEpoch.toDouble());
+  final File privateFile;
+  final Protect protect;
+  late final LanIdentity identity;
+  String? _verified;
   final Directory directory;
   final space = DiskSpace();
   final _writing = <String>{};
@@ -175,30 +187,73 @@ class CardStore {
       }
     }
     final file = File(p.join(directory.path, 'config.json'));
-    var persisted = false;
-    if (await file.exists()) {
-      final data =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      if (data[deviceId] != null) {
-        config = AppConfig.fromJson(Map<String, dynamic>.from(data[deviceId]));
-        persisted = true;
+    final legacy = await file.exists() ? await file.readAsString() : null;
+    const marker = '{"localIdentity":2}';
+    if (await privateFile.exists()) {
+      _verified = await _readPrivate(privateFile);
+      final data = jsonDecode(_verified!);
+      if (data['schema'] != 2 || data['device'] != deviceId) {
+        throw const FormatException('Cannot restore this device identity');
       }
+      identity = LanIdentity(data['certificate'], data['privateKey']);
+      config = AppConfig.fromJson(data['settings']);
+    } else {
+      if (legacy != null) {
+        final data = jsonDecode(legacy) as Map<String, dynamic>;
+        if (data.containsKey('localIdentity')) {
+          throw StateError('Protected identity missing');
+        }
+        final old = data[deviceId];
+        if (old is Map<String, dynamic>) {
+          config = AppConfig.fromJson({
+            ...old,
+            'peers': [],
+            'needsPairing': old['peers'] is List && old['peers'].isNotEmpty,
+          });
+        }
+      }
+      identity = LanIdentity.generate();
     }
-    // Skip the atomic write + flush on cold launch when nothing changed.
-    if (!persisted || config.autoEnableBackgroundSync()) await saveConfig();
+    if (_verified == null || config.autoEnableBackgroundSync()) {
+      await saveConfig();
+    }
+    // A crash before this final step resumes from the verified private record.
+    if (legacy != marker) await atomicWrite(file, utf8.encode(marker));
     await scan();
   }
 
+  Future<String> _readPrivate(File file) async =>
+      utf8.decode(await protect(await file.readAsBytes(), false));
+
   Future<void> saveConfig() => _serial(() async {
     config.autoEnableBackgroundSync();
-    final file = File(p.join(directory.path, 'config.json'));
-    Map<String, dynamic> data = {};
-    // A malformed config is surfaced, never overwritten with silent defaults.
-    if (await file.exists()) {
-      data = Map<String, dynamic>.from(jsonDecode(await file.readAsString()));
+    final record = jsonEncode({
+      'schema': 2,
+      'device': deviceId,
+      'certificate': identity.certificate,
+      'privateKey': identity.privateKey,
+      'settings': config.toJson(),
+    });
+    if (_verified != record) {
+      final staged = File('${privateFile.path}.${const Uuid().v4()}.tmp');
+      try {
+        await staged.parent.create(recursive: true);
+        await staged.writeAsBytes(
+          await protect(utf8.encode(record), true),
+          flush: true,
+        );
+        if (await _readPrivate(staged) != record) {
+          throw StateError('Identity verification failed');
+        }
+        await staged.rename(privateFile.path);
+        if (await _readPrivate(privateFile) != record) {
+          throw StateError('Identity verification failed');
+        }
+        _verified = record;
+      } finally {
+        if (await staged.exists()) await staged.delete();
+      }
     }
-    data[deviceId] = config.toJson();
-    await atomicWrite(file, utf8.encode(jsonEncode(data)));
     changes.add(null);
   });
 

@@ -193,7 +193,9 @@ void main() {
     () async {
       expect(store.config.backgroundSync, isFalse);
       expect(store.config.backgroundSyncChosen, isFalse);
-      store.config.peers.add(Peer('http://127.0.0.1:9527', 'a' * 32));
+      store.config.peers.add(
+        Peer('https://127.0.0.1:9527', 'a' * 32, pin: 'a' * 64),
+      );
       await store.saveConfig();
       expect(store.config.backgroundSync, isTrue);
       expect(store.config.hasActiveSync, isTrue);
@@ -217,9 +219,11 @@ void main() {
     expect(folder.hasActiveSync, isTrue);
     folder.mode = 'lan';
     expect(folder.hasActiveSync, isFalse);
-    final json = AppConfig(peers: [Peer('127.0.0.1:9527', 'a' * 32)]).toJson()
-      ..remove('backgroundSync')
-      ..remove('backgroundSyncChosen');
+    final json =
+        AppConfig(peers: [Peer('127.0.0.1:9527', 'a' * 32, pin: 'a' * 64)])
+            .toJson()
+          ..remove('backgroundSync')
+          ..remove('backgroundSyncChosen');
     final migrated = AppConfig.fromJson(json)..autoEnableBackgroundSync();
     expect(migrated.backgroundSync, isTrue);
     expect(migrated.backgroundSyncChosen, isFalse);

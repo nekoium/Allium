@@ -68,7 +68,7 @@ class _Link {
 }
 
 class _ObservedStore extends CardStore {
-  _ObservedStore(super.directory, super.deviceId);
+  _ObservedStore(super.directory, super.deviceId, {required super.privateFile});
   int resumed = 0;
 
   @override
@@ -118,8 +118,12 @@ Future<void> crossCheck(
   final folder = Directory('${root.path}/cross');
   final initial = await openInbox(folder);
   final id = initial.deviceId;
-  final key = initial.config.key;
-  final store = _ObservedStore(initial.directory, id);
+  final key = initial.identity.pin;
+  final store = _ObservedStore(
+    initial.directory,
+    id,
+    privateFile: initial.privateFile,
+  );
   store.space.available = initial.space.available;
   await initial.close();
   await store.open();
@@ -133,7 +137,7 @@ Future<void> crossCheck(
     await sync.start(address: InternetAddress.loopbackIPv4, port: 0);
     if (mac) link = _Link();
     final port = await link?.start(sync.port) ?? sync.port;
-    pairing.self = DeviceInfo(id, fixture, ['127.0.0.1'], port);
+    pairing.self = DeviceInfo(id, fixture, ['127.0.0.1'], port, pin: key);
     pairing.running = pairing.discovering = true;
     await store.addText('From $own');
     await store.addAttachment(
@@ -146,7 +150,7 @@ Future<void> crossCheck(
     final name = '$digest.bin';
     final timer = Stopwatch()..start();
     if (mac) {
-      ready('$port $id');
+      ready('$port $id $key');
       while (store.config.peers.isEmpty) {
         if (timer.elapsed.inSeconds > 35) throw StateError('pair timeout');
         final p = pairing.pending;
@@ -161,8 +165,17 @@ Future<void> crossCheck(
       }
     } else {
       final host = endpoint!.split(' ');
+      pairing.addListener(() {
+        if (pairing.pending?.allowed == false) pairing.allow();
+      });
       await pairing.pair(
-        DeviceInfo(host.last, fixture, ['127.0.0.1'], int.parse(host.first)),
+        DeviceInfo(
+          host[1],
+          fixture,
+          ['127.0.0.1'],
+          int.parse(host.first),
+          pin: host.last,
+        ),
       );
     }
     peer = store.config.peers.single;
@@ -227,7 +240,7 @@ Future<void> crossCheck(
   final reopened = await openInbox(folder);
   try {
     if (reopened.deviceId != id ||
-        reopened.config.key != key ||
+        reopened.identity.pin != key ||
         reopened.config.peers.single.id != peer.id ||
         reopened.config.peers.single.key != peer.key ||
         reopened.cards.length != 9 ||

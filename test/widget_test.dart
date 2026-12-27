@@ -20,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import 'lan_fixture.dart';
+
 class _ControlledCopy extends PlatformServices {
   _ControlledCopy(super.store);
   final requests = <Completer<void>>[];
@@ -409,10 +411,13 @@ void main() {
     tester.view.physicalSize = const Size(320, 640);
     addTearDown(tester.view.reset);
     app = AppController(store, PlatformServices(store));
-    app.pairing.self = DeviceInfo(store.deviceId, 'Desktop', [
-      '192.168.1.24',
-      '100.84.12.5',
-    ], 9527);
+    app.pairing.self = DeviceInfo(
+      store.deviceId,
+      'Desktop',
+      ['192.168.1.24', '100.84.12.5'],
+      9527,
+      pin: store.identity.pin,
+    );
     Widget settings() => MaterialApp(
       theme: alliumTheme(),
       home: Scaffold(body: SettingsPage(controller: app)),
@@ -462,9 +467,10 @@ void main() {
         'A very long nearby phone name that wraps',
         ['192.168.100.123', '100.100.100.100'],
         9527,
+        pin: 'a' * 64,
       );
       app.pairing.acceptAnnouncement({
-        'allium': 1,
+        'allium': 2,
         'type': 'hello',
         'device': phone.toJson(),
       });
@@ -472,8 +478,9 @@ void main() {
         Peer(
           '192.168.100.124:9527',
           'x' * 32,
+          pin: 'a' * 64,
           name: 'A very long paired desktop name that wraps',
-          addresses: ['http://100.100.100.101:9527'],
+          addresses: ['https://100.100.100.101:9527'],
         ),
       );
       await tester.pumpWidget(
@@ -506,14 +513,15 @@ void main() {
       Peer(
         '100.84.12.5:9527',
         'k' * 32,
+        pin: 'a' * 64,
         name: 'Phone with a long paired device name',
-        addresses: ['http://172.20.0.1:9527', 'http://192.168.100.123:9527'],
+        addresses: ['https://172.20.0.1:9527', 'https://192.168.100.123:9527'],
       ),
     );
     for (final state in PeerConnectionState.values) {
       controller.status = PeerConnectionStatus(
         state: state,
-        address: 'http://192.168.100.123:9527',
+        address: 'https://192.168.100.123:9527',
         lastSynced: DateTime(2026, 1, 1, 14, 5),
         reason: state == PeerConnectionState.offline ? 'Unreachable' : null,
       );
@@ -561,21 +569,31 @@ void main() {
     (tester) async {
       app = AppController(store, PlatformServices(store));
       app.pairing.running = true;
-      app.pairing.self = DeviceInfo(store.deviceId, 'Desktop', [
-        '127.0.0.1',
-      ], 9527);
-      final peer = DeviceInfo(const Uuid().v4(), 'Phone', ['127.0.0.1'], 12345);
+      app.pairing.self = DeviceInfo(
+        store.deviceId,
+        'Desktop',
+        ['127.0.0.1'],
+        9527,
+        pin: store.identity.pin,
+      );
+      final peer = DeviceInfo(
+        const Uuid().v4(),
+        'Phone',
+        ['127.0.0.1'],
+        12345,
+        pin: 'a' * 64,
+      );
       final server = PeerSync(store)..pairingHandler = app.pairing.handle;
       await tester.pumpWidget(AlliumApp(controller: app));
       await tester.runAsync(() async {
         await server.start(address: InternetAddress.loopbackIPv4, port: 0);
         final client = HttpOverrides.runWithHttpOverrides(
-          () => HttpClient(),
+          () => store.client,
           _RealHttpOverrides(),
         );
         try {
           final request = await client.postUrl(
-            Uri.parse('http://127.0.0.1:${server.port}/v1/pair/request'),
+            Uri.parse('https://127.0.0.1:${server.port}/v2/pair/request'),
           );
           request.write(
             jsonEncode({'device': peer.toJson(), 'token': 'x' * 32}),

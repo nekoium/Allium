@@ -13,6 +13,9 @@ dependencies:
   path: ^1.9.1
   path_provider: ^2.1.6
   crypto: ^3.0.8
+  basic_utils: ^5.8.2
+  ffi: ^2.2.0
+  win32: ^5.15.0
   characters: ^1.4.1
   uuid: ^4.6.0
   window_manager: 0.5.1

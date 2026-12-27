@@ -9,6 +9,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
+import 'lan_fixture.dart';
+
 const mib = 1024 * 1024;
 
 // Apply backpressure to a real HTTP stream, not the metadata connection.
@@ -185,7 +187,11 @@ void main() {
     '80 MiB push: later text and 40 KiB PDF arrive while bytes are stalled',
     () async {
       sender.config.peers.add(
-        Peer('127.0.0.1:${receive.port}', receiver.config.key),
+        Peer(
+          '127.0.0.1:${receive.port}',
+          receiver.grant,
+          pin: receiver.identity.pin,
+        ),
       );
       final confirmed = Completer<void>();
       platform.confirmLarge = (name, size) async {
@@ -242,12 +248,12 @@ void main() {
       expect(receiver.cards.last.canonical, large.canonical);
       final exported = await receiver.exportAttachment(large);
       expect('${await sha256.bind(exported.openRead()).single}.bin', name);
-      final client = HttpClient();
+      final client = sender.client;
       addTearDown(() => client.close(force: true));
       final req = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${send.port}/v1/records'),
+        Uri.parse('https://127.0.0.1:${send.port}/v1/records'),
       );
-      req.headers.set('Authorization', 'Bearer ${sender.config.key}');
+      req.headers.set('Authorization', 'Bearer ${sender.grant}');
       req.headers.set('x-allium-files', '1');
       final old = decodeRecords(await readLimited(await req.close(), 8192));
       expect(old.map((c) => c.id), containsAll([text.id, pdf.id]));
@@ -270,7 +276,11 @@ void main() {
       );
       final name = large.file!;
       sender.config.peers.add(
-        Peer('127.0.0.1:${receive.port}', receiver.config.key),
+        Peer(
+          '127.0.0.1:${receive.port}',
+          receiver.grant,
+          pin: receiver.identity.pin,
+        ),
       );
       await send.sync();
       await until(() => (receive.progress(name) ?? 0) > 0);
@@ -308,7 +318,7 @@ void main() {
       );
       final name = large.file!;
       receiver.config.peers.add(
-        Peer('127.0.0.1:${send.port}', sender.config.key),
+        Peer('127.0.0.1:${send.port}', sender.grant, pin: sender.identity.pin),
       );
       await receiver.saveConfig();
       Future<void> start() async {
