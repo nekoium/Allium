@@ -2,6 +2,20 @@
 
 These are upstream packaging experiments, not F-Droid CI or approval. The disabled metadata targets the #65 merge `701cdb1ab849b4911bd0b79c94bbdb047637ffcb`, **not** a release. It includes the patched scanner source in the app repository. Earlier probes below are controls only. Recheck after #61 and again on the selected release tag.
 
+## Results at `701cdb1a`
+
+A clean, detached Linux checkout using the prepared caches and #49 `--single` produced the following **unsigned** outputs. The separate online cache warm-up produced the same two hashes. They shared a toolchain and caches; this was not the independent #49 pair, a rebuild of a published APK, or a run on F-Droid's build server.
+
+| Output | SHA-256 |
+| --- | --- |
+| ARM64 APK | `c52d750d756e7d5834e2a978c451e54cc93461e4754822051fb8319e6cddb442` |
+| Incidental AAB | `a353478be633824cd3740ac002877dd07194053ce9250e067f0dc15b1c7763fe` |
+| Raw SDK dependency report | `0d90b53d80f62a9d38bb7658bc57fe9e18bfc0125ede1e4c15c3ea0c506d9af6` |
+
+- `aapt dump badging`: `dev.nekoium.allium`, `0.2.4` / 8, ARM64 only, minimum API 29, target 36, compile 37. `dump permissions` showed Internet, camera, notifications, foreground service and data sync, and the package's dynamic-receiver permission. The merged manifest still allows cleartext traffic at this pin.
+- `fdroid scanner -e` and `tools/check-android-scanner.sh release` both returned 0. The latter checks the runtime graph, manifest, R8 mapping and packaged contents with its two AndroidX picker-string exceptions. The APK had 83 entries, one DEX, no `.tflite`, and only `libapp.so`, `libflutter.so` and `libdartjni.so` under `lib/arm64-v8a/`. Confirmed the complete scanner LICENSE in decompressed `NOTICES.Z`. No hardware pairing or AAB scanner test here.
+- [61 unique AGP coordinates](maven.txt), including JourneyApps 4.3.0 and ZXing Core 3.5.4. Matched all 55 reported digests to files in the isolated Gradle cache. Six absent digests are `-`, not approvals. This compares the reported inputs with the cache; it does not prove provenance of all transitives or build tools.
+
 ## Toolchain receipts
 
 Unprivileged WSL2 x86-64; disposable Linux home, SDK, caches and output on the Linux filesystem. No release credentials, signing steps or publishing. Git 2.53.0, Python 3.14.4, fdroidserver 2.4.6, PyYAML 6.0.5. The following are archive SHA-256 values, **not** hashes of installed directories.
@@ -32,9 +46,9 @@ A raw 37.0 platform ZIP alone failed AGP resolution (`Failed to find target with
 | --- | --- | --- | --- |
 | `06720516` | 1 | 0 | 0 |
 | `de26377e` | 1 | 0 | 0 |
-| `701cdb1a` | Not measured | 0 | 0 |
+| `701cdb1a` | 1 | 0 | 0 |
 
-To repeat the prepared scans, run `python3 /path/to/Allium/tools/fdroid/check.py --linux-scan /absolute/new/scan-directory` from the disposable lint workspace with fdroidserver installed. The helper never executes commands from the YAML. It mirrors the checked removal and export rule in a new clone and scans both source trees. The prepared Git ZIPs had SHA-256 `f4744086c9da18c7c8d4a8b86acc128afcc5e95a2d2a298351f96919ad136fb7` (#60) and `f9c6852552f6edf3f6923cad21d891937b40ef1b3634306d40b3f370dedd69ad` (#65 probe).
+To repeat the prepared scans, run `python3 /path/to/Allium/tools/fdroid/check.py --linux-scan /absolute/new/scan-directory` from the disposable lint workspace with fdroidserver installed. The helper never executes commands from the YAML. It mirrors the checked removal and export rule in a new clone and scans both source trees. The helper uses UTC for Git ZIP timestamps, like the verifier. The scanned and built source ZIPs compared byte-for-byte equal.
 
 The sole finding on each original export was `gzip file archive` at `tools/android_verify/evidence/comparisons.json.gz` (SHA-256 `716012ad072175ecac9e0f6db385948ed38e6da3774f331ed7bb7bea4dbef2cf`). Decompression and JSON parsing confirmed five comparison reports, not runtime inputs. The recipe removes **only** that historical evidence from the checkout and sets a local Git `export-ignore` attribute for the same path in the disposable clone. This matters because #49 builds committed HEAD. Checked that `git -c core.autocrlf=true archive --format=zip HEAD` no longer includes the report. No upstream deletion or scanner exception. A clean source scan missed the old ML Kit dependency too: it cannot replace checks of resolved plugins, Maven inputs or packaged code.
 
@@ -42,19 +56,19 @@ For the initial `de26377e` probe, independently checked all 90 hosted Pub archiv
 
 ### Patched path dependency
 
-The merged pin reproduces the same 95-row inventory and scanner tree as both path-dependency probes. `flutter pub get --enforce-lockfile` passed without a lock change. The prepared #65 merge ZIP SHA-256 is `c88fe6652b023ba249d9cbe93d2fc639f3210ee6d71e6e436ec413fd565904e3`. Six `tools/fdroid` and six `tools/android_verify` unit tests passed.
+The merged pin reproduces the same 95-row inventory and scanner tree as both path-dependency probes. `flutter pub get --enforce-lockfile` passed without a lock change. The prepared UTC #65 merge ZIP SHA-256 is `5d1ce0f1538488c4d97c155a4b6356c967abbfb02745334878c2b9fd4cbd0f42`. Eight `tools/fdroid` and six `tools/android_verify` unit tests passed.
 
-The earlier probe `d054730cfdc7557b71daea5510fb1c1437eeb909` and its main refresh `17b438c8230ef49eefc114e8488382b17d4f4faf` have the same lock and scanner tree (`afeb4d52e1e59519eae25e309a2bbc9232b5c158`). Both passed disposable metadata lint and prepared checkout/export scans. Their prepared ZIP SHA-256 values were `9b2c01eda2942a258fbbf207e0e7ff1f5b1e5480c6e5f1f1b8269c0f27b88dc4` and `32283affc857a7b3bcbf4359445c981872b9b123d9cc071d9afe4865f9c9d83a`, respectively.
+The earlier probe `d054730cfdc7557b71daea5510fb1c1437eeb909` and its main refresh `17b438c8230ef49eefc114e8488382b17d4f4faf` have the same lock and scanner tree (`afeb4d52e1e59519eae25e309a2bbc9232b5c158`). Both passed disposable metadata lint and prepared checkout/export scans.
 
 - Compared the selected upstream files in the `qr_code_scanner_plus` 2.5.0 Pub archive (SHA-256 `f5565688d37aac4af50eb8374b3fb3f0866987b982f33bf05fcfe742af849312`) with the import at `65c596dee347d415537ce29c34d312fb199f44fc` per the candidate's `docs/ANDROID-SCANNER.md`: byte-identical. The local lifecycle changes affect `QRView.kt`, `QrActivityLifecycleCallbacks.kt`, `QRView.swift` and `qr_code_scanner.dart`. The upstream archive digest does **not** identify the patched tree.
 - Both regenerated inventories contain 89 hosted, five SDK and one local package. `inventory.py` recognizes only the reviewed relative path `third_party/qr_code_scanner_plus`, checks the name and version against its own manifest and pins the original Julius Canute BSD-2-Clause notice (`29ebfdaaffe25beb2bbeea9978fd11923376ff764bdced451a000d7523e8b4be`). Keep its copyright, conditions and disclaimer in source and in distributed notices. The app's MIT license does not replace it.
-- `flutter pub get --offline --enforce-lockfile` resolved the scanner to `../third_party/qr_code_scanner_plus`, not the hosted copy, in the `d054730c` probe. Lock SHA-256: `58e3f05a9e3695e6146f02e9089b122bd74de24f7bc8b0e31b7d003e5fd0e081` (checkout), `afc119081360ec1bf5558fb08cb565d714722671027f9cc27d1b93507f65f632` (CRLF export).
+- `flutter pub get --offline --enforce-lockfile` resolved the scanner to `../third_party/qr_code_scanner_plus`, not the hosted copy, in the `d054730c` probe and the integrated build. Lock SHA-256: `58e3f05a9e3695e6146f02e9089b122bd74de24f7bc8b0e31b7d003e5fd0e081` (checkout), `afc119081360ec1bf5558fb08cb565d714722671027f9cc27d1b93507f65f632` (CRLF export).
 
-## Candidate build setup
+## Build setup
 
 `flutter precache --android` and `flutter pub get --enforce-lockfile` succeeded in the initial `de26377e` environment. Flutter's own tool packages were preloaded against `packages/flutter_tools/pubspec.lock` (101 archive hashes) and resolved with `dart pub get --offline --enforce-lockfile` in that SDK subdirectory. The candidate checkout lock SHA-256 was `9546e1e71fe18f8da22692f44d6ac09a188d468e6af7886b663786cf86e3dfb3`. #49's CRLF export used `853b05fef8b37a4319ff8df8948bc0894bdc6b78a7679d8e88adf527fbb7ee03`, unchanged by `flutter pub get --offline --enforce-lockfile`.
 
-The offline verifier requires a separate dependency warm-up. In a disposable clone prepared as above, prefetch AGP 9.3.1 and Kotlin 2.4.20 from the project's repositories. Use `tools/android_verify/build.py`'s `export` and `prepare` on a fresh export. From its `android/` directory the online cache preparation command is:
+The offline verifier requires a separate dependency warm-up. For this run `export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` was set for both warm-up and offline build. Both Flutter Maven JAR hashes matched the prior Windows inventory. Gradle keys caches by repository URL: using the default origin with this mirror cache failed offline resolution of the ARM64 engine. The mirror is not required for separately provisioned default-origin caches. In a disposable clone prepared as above, prefetch AGP 9.3.1 and Kotlin 2.4.20 from the project's repositories. Use `tools/android_verify/build.py`'s `export` and `prepare` on a fresh export. From its `android/` directory the online cache preparation command is:
 
 ```sh
 "$GRADLE" --no-build-cache --max-workers=3 -Ptarget-platform=android-arm64 \
@@ -62,4 +76,18 @@ The offline verifier requires a separate dependency warm-up. In a disposable clo
   -Pandroid.builder.sdkDownload=false :app:verifyUnsigned
 ```
 
-This is not an offline build or a distributor bootstrap. Use a different, new checkout for `check.py --linux-build` and inspect the resulting APK independently.
+The command above is not the offline build. For the measured clean run, from the tooling checkout, with the same isolated SDK and caches and a new absolute `$WORK` path:
+
+```sh
+python3 tools/fdroid/check.py --linux-build "$WORK"
+OUT="$WORK/checkout/out/a"
+(cd "$DATA" && fdroid scanner -e "$OUT/unsigned.apk")
+python3 tools/fdroid/sdk_report.py "$OUT/source/build/app/outputs/sdk-dependencies/release/sdkDependencies.txt" | diff -u tools/fdroid/maven.txt -
+(cd "$OUT/source/android" && "$GRADLE" --offline --no-build-cache --max-workers=3 \
+  -Ptarget-platform=android-arm64 -Ptrack-widget-creation=false -Pdisable-abi-filtering=true \
+  :app:dependencies --configuration releaseRuntimeClasspath > "$WORK/graph.txt")
+cmp "$OUT/unsigned.apk" "$OUT/source/build/app/outputs/flutter-apk/app-release.apk"
+(cd "$OUT/source" && bash tools/check-android-scanner.sh release "$WORK/graph.txt")
+```
+
+Keep host logs and artifacts private. The graph command is a post-build inspection, not a release invocation. No scanner exception, key or upload was added to the recipe.

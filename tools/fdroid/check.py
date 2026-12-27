@@ -10,6 +10,8 @@ import zipfile
 
 import yaml
 
+from sdk_report import sdk_coordinates
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 APP = 'dev.nekoium.allium'
@@ -71,7 +73,8 @@ def linux_scan(recipe, work):
 
     source = prepared_checkout(recipe, work)
     archive = work / 'source.zip'
-    git('-C', str(source), '-c', 'core.autocrlf=true', 'archive', '--format=zip', '-o', str(archive), 'HEAD')
+    subprocess.run(['git', '-c', 'core.autocrlf=true', 'archive', '--format=zip',
+                    '-o', archive, 'HEAD'], cwd=source, env={**os.environ, 'TZ': 'UTC'}, check=True)
     export = work / 'export'
     with zipfile.ZipFile(archive) as bundle:
         if REPORT in bundle.namelist():
@@ -97,6 +100,10 @@ def linux_build(recipe, work):
     if missing:
         raise SystemExit('Missing isolated inputs: ' + ', '.join(missing))
     env = {k: os.environ[k] for k in required + ['PATH']}
+    # Gradle keys offline cache entries by repository URL. Preserve only the
+    # reviewed alternate Flutter origin when those entries were preloaded.
+    if os.getenv('FLUTTER_STORAGE_BASE_URL') == 'https://storage.flutter-io.cn':
+        env['FLUTTER_STORAGE_BASE_URL'] = os.environ['FLUTTER_STORAGE_BASE_URL']
     env.update(HOME=str(work), TMPDIR=str(work), ANDROID_USER_HOME=str(work / '.android'))
     subprocess.run([sys.executable, 'tools/android_verify/build.py', 'out', '--single'],
                    cwd=source, env=env, check=True)
@@ -104,28 +111,6 @@ def linux_build(recipe, work):
     aapt = Path(env['ANDROID_HOME']) / 'build-tools/36.0.0/aapt'
     badging = subprocess.check_output([aapt, 'dump', 'badging', apk], text=True, env=env)
     check_output(recipe, apk, badging)
-
-
-# AGP 9.3.1 format in tools/android_verify/evidence/maven.txt. A single
-# dash means AGP supplied no digest; it is not evidence of integrity.
-SDK_ROW = re.compile(
-    r'(?P<coordinate>[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*:'
-    r'[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*:'
-    r'[0-9][A-Za-z0-9]*(?:[._+-][A-Za-z0-9]+)*) (?:[0-9a-f]{64}|-)'
-)
-
-
-def sdk_coordinates(report):
-    coordinates = []
-    with report.open(encoding='utf-8') as rows:
-        for number, row in enumerate(rows, 1):
-            match = SDK_ROW.fullmatch(row.removesuffix('\n'))
-            if not match:
-                raise ValueError(f'Invalid SDK dependency evidence at line {number}')
-            coordinates.append(match['coordinate'])
-    if not coordinates:
-        raise ValueError('Missing SDK dependency evidence')
-    return coordinates
 
 
 def check_output(recipe, apk, badging):
