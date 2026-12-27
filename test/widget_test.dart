@@ -20,6 +20,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+class _AndroidSettings extends PlatformServices {
+  _AndroidSettings(super.store);
+
+  @override
+  bool get isAndroid => true;
+  @override
+  bool get isWindows => false;
+  @override
+  bool get isMac => false;
+  @override
+  Future<Map<String, bool>> systemState() async => {'notifications': true};
+}
+
 class _ControlledCopy extends PlatformServices {
   _ControlledCopy(super.store);
   final requests = <Completer<void>>[];
@@ -140,6 +153,48 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  for (final mode in ['lan', 'syncthing']) {
+    testWidgets('Android Settings opens the privacy policy in $mode mode', (
+      tester,
+    ) async {
+      store.config.mode = mode;
+      app = AppController(store, _AndroidSettings(store));
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          calls.add(call);
+          if (calls.length == 1) return true;
+          if (mode == 'lan') return false;
+          throw PlatformException(code: 'no_browser');
+        },
+      );
+      await tester.binding.setSurfaceSize(const Size(320, 540));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(AlliumApp(controller: app));
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      final link = find.text('Privacy policy');
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'launch');
+      expect(
+        calls.single.arguments['url'],
+        'https://github.com/nekoium/Allium/blob/main/PRIVACY.md',
+      );
+      expect(calls.single.arguments['useWebView'], isFalse);
+      expect(find.text('Cannot open link'), findsNothing);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text('Cannot open link'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('system back closes Settings before leaving the inbox', (
     tester,
