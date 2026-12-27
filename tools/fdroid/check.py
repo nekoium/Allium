@@ -69,6 +69,28 @@ def linux_build(recipe, work):
     check_output(recipe, apk, badging)
 
 
+# AGP 9.3.1 format in tools/android_verify/evidence/maven.txt. A single
+# dash means AGP supplied no digest; it is not evidence of integrity.
+SDK_ROW = re.compile(
+    r'(?P<coordinate>[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*:'
+    r'[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*:'
+    r'[0-9][A-Za-z0-9]*(?:[._+-][A-Za-z0-9]+)*) (?:[0-9a-f]{64}|-)'
+)
+
+
+def sdk_coordinates(report):
+    coordinates = []
+    with report.open(encoding='utf-8') as rows:
+        for number, row in enumerate(rows, 1):
+            match = SDK_ROW.fullmatch(row.removesuffix('\n'))
+            if not match:
+                raise ValueError(f'Invalid SDK dependency evidence at line {number}')
+            coordinates.append(match['coordinate'])
+    if not coordinates:
+        raise ValueError('Missing SDK dependency evidence')
+    return coordinates
+
+
 def check_output(recipe, apk, badging):
     identity = (f"package: name='{APP}' versionCode='{recipe['versionCode']}' "
                 f"versionName='{recipe['versionName']}'")
@@ -77,9 +99,7 @@ def check_output(recipe, apk, badging):
         raise ValueError('Unexpected package, version or ABI')
     print(identity, 'arm64-v8a', hashlib.sha256(apk.read_bytes()).hexdigest())
     deps = apk.parent / 'source/build/app/outputs/sdk-dependencies/release/sdkDependencies.txt'
-    coordinates = [line.split()[0] for line in deps.read_text().splitlines() if line.strip()]
-    if not coordinates:
-        raise ValueError('Missing SDK dependency evidence')
+    coordinates = sdk_coordinates(deps)
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
     print(len(coordinates), 'SDK coordinates;', *sorted(n for n in names if n.endswith('.so')))

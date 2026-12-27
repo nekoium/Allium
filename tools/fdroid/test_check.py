@@ -6,7 +6,9 @@ import tempfile
 import unittest
 import zipfile
 
-from check import check_output
+from check import check_output, sdk_coordinates
+
+AGP_SAMPLE = Path(__file__).resolve().parents[1] / 'android_verify/evidence/maven.txt'
 
 
 class OutputTests(unittest.TestCase):
@@ -34,13 +36,31 @@ class OutputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check()
 
-    def test_dependencies(self):
-        self.deps.write_text('')
-        with self.assertRaises(ValueError):
-            self.check()
-        self.deps.write_text('com.google.android.gms:play-services-base:18.5.0 -\n')
+    def test_agp_report(self):
+        sample = AGP_SAMPLE.read_text().splitlines()
+        self.assertEqual(sdk_coordinates(AGP_SAMPLE), [row.split()[0] for row in sample])
+        # Exercise real hash and missing-digest rows, including Windows newlines.
+        placeholder = next(row for row in sample if row.endswith(' -'))
+        self.deps.write_bytes(f'{sample[0]}\r\n{placeholder}\r\n'.encode())
+        self.check()
+        self.deps.write_bytes(AGP_SAMPLE.read_bytes())
         with self.assertRaisesRegex(SystemExit, 'play-services-base'):
             self.check()
+
+    def test_corrupt_reports(self):
+        valid = AGP_SAMPLE.read_text().splitlines()[0]
+        coordinate, digest = valid.split()
+        error = 'ERROR: report generation failed'
+        for report in ('', '  ', '\n', error, valid + '\n' + error, error + '\n' + valid,
+                       valid + '\n\n' + valid, valid + ' extra', coordinate + ' - extra',
+                       coordinate, coordinate + ' --', coordinate + ' ?', valid[:-1], valid + '0',
+                       coordinate + ' ' + 'g' * 64, 'androidx.core::1.0 -', ':core:1.0 -',
+                       'androidx.core:core: -', 'androidx.core:core:1.0:other -',
+                       'broken ' + digest, 'androidx..core:core:1.0 -'):
+            with self.subTest(report=report):
+                self.deps.write_text(report)
+                with self.assertRaisesRegex(ValueError, 'SDK dependency evidence'):
+                    self.check()
 
     def test_packaged_library(self):
         with zipfile.ZipFile(self.apk, 'a') as archive:
