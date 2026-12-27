@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../controller.dart';
 import '../core/pairing.dart';
@@ -99,6 +100,20 @@ class _SettingsPageState extends State<SettingsPage>
     } finally {
       if (mounted) setState(() => changingStartup = false);
     }
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('https://github.com/nekoium/Allium/blob/main/PRIVACY.md'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on Exception {
+      // A missing browser can either throw or return false.
+    }
+    throw const FormatException('Cannot open link');
   }
 
   Future<void> _scan() async {
@@ -488,6 +503,16 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ],
+        if (app.platform.isAndroid)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => app.run(_openPrivacyPolicy),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Privacy policy'),
+            ),
+          ),
       ],
     );
   }
