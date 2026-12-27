@@ -3,6 +3,7 @@ import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -697,6 +698,13 @@ class AndroidSyncFolder implements SyncFolder {
   @override
   Future<void> delete(String relativePath) =>
       native.invokeMethod<void>('delete', {'tree': tree, 'path': relativePath});
+
+  @override
+  Future<void> removeLegacyConfig(List<int> expected) =>
+      native.invokeMethod<void>('removeLegacyConfig', {
+        'tree': tree,
+        'digest': Uint8List.fromList(sha256.convert(expected).bytes),
+      });
 
   @override
   Future<Stream<List<int>>?> readAttachment(String name) async {

@@ -357,6 +357,21 @@ class MainActivity : FlutterActivity() {
                                     }
                                     null
                                 }
+                                "removeLegacyConfig" -> {
+                                    val tree = Uri.parse(args["tree"] as String)
+                                    require(tree.scheme == "content")
+                                    // No caller-provided path. Only the regular root document
+                                    // inspected by the Dart legacy-schema validator may be removed.
+                                    val entry = children(tree, DocumentsContract.getTreeDocumentId(tree))["config.json"]
+                                    if (entry != null && entry.second != DocumentsContract.Document.MIME_TYPE_DIR) {
+                                        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, entry.first)
+                                        val current = contentResolver.openInputStream(uri)!!.use { it.readNBytes(32 * 1024 * 1024 + 1) }
+                                        if (LegacyConfig.matches(current, args["digest"] as ByteArray)) {
+                                            check(DocumentsContract.deleteDocument(contentResolver, uri))
+                                        }
+                                    }
+                                    null
+                                }
                                 "delete" -> {
                                     val tree = Uri.parse(args["tree"] as String)
                                     val path = args["path"] as String

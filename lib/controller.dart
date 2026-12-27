@@ -139,21 +139,35 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  Future<void> configureSync() {
+  Future<void> forgetPeer(Peer peer) => _scheduleConfiguration(peer);
+
+  Future<void> configureSync() => _scheduleConfiguration(null);
+
+  Future<void> _scheduleConfiguration(Peer? revoke) {
     final next = (_configuration ?? Future<void>.value()).then(
-      (_) => _configureSync(),
+      (_) => _configureSync(revoke),
     );
     _configuration = next.catchError((Object _) {});
     return next;
   }
 
-  Future<void> _configureSync() async {
+  Future<void> _configureSync(Peer? revoke) async {
     if (_closed) return;
+    if (revoke != null) {
+      try {
+        await store.forgetPeer(revoke);
+      } catch (_) {
+        throw const FormatException(
+          'Device still paired. Check local storage and try removing it again.',
+        );
+      }
+    }
+    // Do not interrupt any transfers until revocation has committed.
     await pairing.stop();
     _lan?.removeListener(_syncChanged);
     await _lan?.close();
     _lan = null;
-    await store.saveConfig();
+    if (revoke == null) await store.saveConfig();
     if (store.config.mode == 'lan') {
       try {
         final lan = PeerSync(store)..pairingHandler = pairing.handle;

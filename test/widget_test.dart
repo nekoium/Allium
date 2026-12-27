@@ -617,6 +617,11 @@ void main() {
       await tester.tap(find.text('Allow'));
       await tester.pump();
       expect(app.pairing.pending!.allowed, isTrue);
+      expect(
+        find.text('Waiting for the other device to confirm'),
+        findsOneWidget,
+      );
+      expect(find.text('Compare codes on both devices'), findsNothing);
       expect(store.config.peers, isEmpty);
       await tester.tap(find.byTooltip('Settings'));
       await tester.pump(const Duration(milliseconds: 350));

@@ -386,6 +386,7 @@ class PeerSync extends ChangeNotifier {
         .toList();
     _connections.addAll(candidates);
     var remaining = candidates.length;
+    (Object, StackTrace)? authenticationFailure;
     for (final connection in candidates) {
       unawaited(() async {
         try {
@@ -408,8 +409,14 @@ class PeerSync extends ChangeNotifier {
         } catch (error, stack) {
           connection.close();
           _connections.remove(connection);
+          // Preserve the actionable failure even when a stale IP times out last.
+          if (error is TlsException ||
+              (error is HttpException && error.message == 'Key rejected')) {
+            authenticationFailure ??= (error, stack);
+          }
           if (--remaining == 0 && !result.isCompleted) {
-            result.completeError(error, stack);
+            final failure = authenticationFailure ?? (error, stack);
+            result.completeError(failure.$1, failure.$2);
           }
         }
       }());
@@ -832,6 +839,7 @@ abstract class SyncFolder {
   Future<List<int>?> read(String relativePath);
   Future<void> write(String relativePath, List<int> bytes);
   Future<void> delete(String relativePath);
+  Future<void> removeLegacyConfig(List<int> expected);
   Future<Stream<List<int>>?> readAttachment(String name);
   Future<void> writeAttachment(String name, File source);
   Future<void> pruneAttachments(Set<String> retained);
@@ -869,6 +877,16 @@ class DirectorySyncFolder implements SyncFolder {
   Future<void> delete(String relativePath) async {
     final file = File('${directory.path}/$relativePath');
     if (await file.exists()) await file.delete();
+  }
+
+  @override
+  Future<void> removeLegacyConfig(List<int> expected) async {
+    final file = File('${directory.path}/config.json');
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return;
+    }
+    if (listEquals(await read('config.json'), expected)) await file.delete();
   }
 
   File _attachment(String name) => File('${directory.path}/files/$name');
@@ -968,27 +986,6 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
     }
   }
   await store.merge(incoming);
-  // No settings are imported or published. Remove only recognizable legacy
-  // Allium maps, including copies reintroduced by an older client.
-  final legacy = await folder.read('config.json');
-  if (legacy != null) {
-    try {
-      final data = jsonDecode(utf8.decode(legacy));
-      if (data is Map<String, dynamic> &&
-          data.isNotEmpty &&
-          data.entries.every(
-            (e) =>
-                idPattern.hasMatch(e.key) &&
-                e.value is Map &&
-                e.value['peers'] is List &&
-                e.value['key'] is String,
-          )) {
-        await folder.delete('config.json');
-      }
-    } on FormatException {
-      // Unknown files are not ours to delete.
-    }
-  }
   for (final card in store.records) {
     if (!card.deleted &&
         card.image != null &&
@@ -1011,4 +1008,67 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
   await folder.pruneAttachments(retained);
+  // Legacy cleanup must never prevent sending cards and their originals. A
+  // provider failure is surfaced after publication and retried on the next tick.
+  try {
+    final legacy = await folder.read('config.json');
+    if (legacy != null && _legacyConfig(legacy)) {
+      await folder.removeLegacyConfig(legacy);
+    }
+  } catch (_) {
+    throw const FormatException(
+      'Content synced. Could not remove old pairing data. Check folder access and retry.',
+    );
+  }
+}
+
+bool _legacyConfig(List<int> bytes) {
+  const fields = {
+    'mode',
+    'notifications',
+    'backgroundSync',
+    'backgroundSyncChosen',
+    'folder',
+    'port',
+    'key',
+    'peers',
+  };
+  const peerFields = {'address', 'addresses', 'key', 'id', 'name'};
+  bool key(dynamic value) =>
+      value is String && pairingKeyPattern.hasMatch(value);
+  try {
+    final data = jsonDecode(utf8.decode(bytes));
+    if (data is! Map<String, dynamic> || data.isEmpty) return false;
+    return data.entries.every((entry) {
+      final old = entry.value;
+      if (!idPattern.hasMatch(entry.key) ||
+          old is! Map<String, dynamic> ||
+          !old.keys.every(fields.contains) ||
+          !key(old['key']) ||
+          !{'lan', 'syncthing'}.contains(old['mode']) ||
+          old['notifications'] is! bool ||
+          old['port'] is! int ||
+          old['port'] < 1 ||
+          old['port'] > 65535 ||
+          (old['folder'] != null && old['folder'] is! String) ||
+          (old.containsKey('backgroundSync') &&
+              old['backgroundSync'] is! bool) ||
+          (old.containsKey('backgroundSyncChosen') &&
+              old['backgroundSyncChosen'] is! bool)) {
+        return false;
+      }
+      final peers = old['peers'];
+      return peers is List &&
+          peers.length <= 64 &&
+          peers.every(
+            (peer) =>
+                peer is Map<String, dynamic> &&
+                peer.keys.every(peerFields.contains) &&
+                peer['address'] is String &&
+                key(peer['key']),
+          );
+    });
+  } on FormatException {
+    return false;
+  }
 }

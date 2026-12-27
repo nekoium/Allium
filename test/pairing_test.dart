@@ -238,6 +238,35 @@ void main() {
     expect(await servers.first.verifyPeer(wrong), isNull);
   });
 
+  test('a slower failing candidate cannot hide an identity change', () async {
+    final a = await device('Desktop'), b = await device('Phone');
+    // The first endpoint presents a different certificate. A second endpoint
+    // passes TLS but returns an unrelated server error later.
+    final slow = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      a.store.identity.context,
+    );
+    addTearDown(() => slow.close(force: true));
+    slow.listen((request) async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      request.response.statusCode = HttpStatus.serviceUnavailable;
+      await request.response.close();
+    });
+    final peer = Peer(
+      b.self!.addresses.single,
+      'k' * 32,
+      pin: a.store.identity.pin,
+      addresses: ['127.0.0.1:${slow.port}'],
+    );
+    a.store.config.peers.add(peer);
+    await servers.first.sync();
+    expect(
+      servers.first.statusFor(peer).reason,
+      'Check identity or update both devices',
+    );
+  });
+
   test('synced background polls notify only for displayed changes', () async {
     now = DateTime(2026, 12, 5, 12, 34, 10);
     final a = await device('Desktop'), b = await device('Phone');

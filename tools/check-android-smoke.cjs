@@ -11,9 +11,11 @@ const emu = path.join(sdk, 'emulator', 'emulator.exe');
 const apk = path.resolve('build/app/outputs/flutter-apk/app-debug.apk');
 const image = 'system-images/android-36/google_apis/x86_64/';
 if (!fs.existsSync(path.join(sdk, image, 'system.img'))) throw Error('Install API 36 first');
-const kernel = spawnSync('unzip', ['-p', apk, 'assets/flutter_assets/kernel_blob.bin'],
-  {windowsHide:true, maxBuffer:256*1024*1024});
-if (!kernel.stdout?.includes('ALLIUM_SMOKE_OK')) throw Error('Expected smoke APK');
+if (require.main === module) {
+  const kernel = spawnSync('unzip', ['-p', apk, 'assets/flutter_assets/kernel_blob.bin'],
+    {windowsHide:true, maxBuffer:256*1024*1024});
+  if (!kernel.stdout?.includes('ALLIUM_SMOKE_OK')) throw Error('Expected smoke APK');
+}
 fs.mkdirSync('.tmp', {recursive:true});
 const root = fs.mkdtempSync(path.resolve('.tmp/android-smoke-'));
 const home = path.join(root, 'profile');
@@ -39,7 +41,7 @@ function free(port) {
     server.listen(port, '127.0.0.1', ()=>server.close(ok));
   });
 }
-async function main() {
+async function main(check) {
   for (const n of [port, port+1, Number(service)]) await free(n);
   fs.writeFileSync(path.join(home,'AlliumTest.ini'),`avd.ini.encoding=UTF-8\npath=${avd}\ntarget=android-36\n`);
   fs.writeFileSync(path.join(avd,'config.ini'), `AvdId=AlliumTest
@@ -74,6 +76,7 @@ disk.dataPartition.size=4G
       if (ready) break;
     }
     if (!ready) throw Error('Boot timed out');
+    if (check) return await check(run);
     console.log(run('install',apk).toString().trim());
     run('shell','am','start','-W','-n','dev.nekoium.allium/.MainActivity');
     for (let i=0; i<35; i++) {
@@ -106,4 +109,5 @@ disk.dataPartition.size=4G
     }
   }
 }
-main().catch(e=>{console.error(e.message); process.exitCode=1});
+module.exports = main;
+if (require.main === module) main().catch(e=>{console.error(e.message); process.exitCode=1});

@@ -452,11 +452,7 @@ class _SettingsPageState extends State<SettingsPage>
               IconButton(
                 tooltip: 'Remove ${peer.displayName}',
                 icon: const Icon(Icons.close, size: 20),
-                onPressed: () {
-                  config.peers.remove(peer);
-                  // Stop active transfers as well as rejecting new requests.
-                  unawaited(app.run(app.configureSync));
-                },
+                onPressed: () => app.run(() => app.forgetPeer(peer)),
               ),
               status: app.peerStatus(peer),
             ),

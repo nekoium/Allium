@@ -1,14 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:allium/controller.dart';
 import 'package:allium/core/identity.dart';
 import 'package:allium/core/model.dart';
 import 'package:allium/core/store.dart';
 import 'package:allium/core/sync.dart';
+import 'package:allium/platform.dart';
+import 'package:allium/ui/app.dart' show userMessage;
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
 void main() {
+  final messenger =
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   late Directory root, content;
   late File privateFile, oldFile;
   late String id, legacy;
@@ -33,9 +40,9 @@ void main() {
     id = const Uuid().v4();
     legacy = jsonEncode({
       id: {
-        'key': 'legacy-secret',
+        'key': 'legacy-secret' * 3,
         'peers': [
-          {'address': 'http://127.0.0.1:1', 'key': 'never-import'},
+          {'address': 'http://127.0.0.1:1', 'key': 'never-import' * 3},
         ],
         'mode': 'syncthing',
         'folder': 'Selected',
@@ -173,6 +180,135 @@ void main() {
         }
       }
     }
+  });
+
+  test('SAF cleanup is scoped, follows publication, retries old writers and never deletes unrelated data', () async {
+    await oldFile.writeAsString(legacy);
+    final store = create();
+    await store.open();
+    final pin = store.identity.pin;
+    final docs = <String, Uint8List>{
+      'config.json': utf8.encode(legacy),
+      'other.json': utf8.encode('untouched'),
+    };
+    final folder = AndroidSyncFolder('content://test/tree/isolated');
+    var attempts = 0;
+    var failRead = false, failDelete = false, replaced = false;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      final args = call.arguments as Map;
+      expect(args['tree'], folder.tree);
+      final path = args['path'] as String?;
+      switch (call.method) {
+        case 'list':
+          return <String>[];
+        case 'read':
+          if (failRead && path == 'config.json') {
+            throw PlatformException(code: 'files');
+          }
+          return docs[path];
+        case 'write':
+          expect(path, startsWith('cards/'));
+          docs[path!] = args['bytes'];
+          return null;
+        case 'pruneAttachments':
+          return null;
+        case 'removeLegacyConfig':
+          attempts++;
+          expect(args.keys, unorderedEquals(['tree', 'digest']));
+          expect(docs.keys.any((name) => name.startsWith('cards/')), isTrue);
+          if (failDelete) throw PlatformException(code: 'files');
+          if (replaced) docs['config.json'] = utf8.encode('replacement');
+          if (sha256.convert(docs['config.json']!).toString() ==
+              Digest(args['digest']).toString()) {
+            docs.remove('config.json');
+          }
+          return null;
+        default:
+          fail('Unexpected SAF operation: ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    final first = await store.addText('first');
+    await syncFolder(store, folder);
+    expect(docs['cards/${first.id}.json'], isNotNull);
+    expect(docs.containsKey('config.json'), isFalse);
+    for (final foreign in [
+      'not json',
+      jsonEncode({
+        id: {'key': 'k' * 32, 'peers': []},
+      }),
+      jsonEncode({...jsonDecode(legacy), 'extra': 1}),
+      jsonEncode({
+        id: {...jsonDecode(legacy)[id], 'unrelated': 'keep'},
+      }),
+    ]) {
+      docs['config.json'] = utf8.encode(foreign);
+      await syncFolder(store, folder);
+      expect(utf8.decode(docs['config.json']!), foreign);
+    }
+    expect(attempts, 1);
+    docs['config.json'] = utf8.encode(legacy);
+    replaced = true;
+    await syncFolder(store, folder);
+    expect(utf8.decode(docs['config.json']!), 'replacement');
+    replaced = false;
+    docs['config.json'] = utf8.encode(legacy);
+    for (final read in [true, false]) {
+      failRead = read;
+      failDelete = !read;
+      final card = await store.addText(
+        'published despite cleanup failure $read',
+      );
+      await expectLater(syncFolder(store, folder), throwsFormatException);
+      expect(docs['cards/${card.id}.json'], isNotNull);
+      expect(utf8.decode(docs['config.json']!), legacy);
+    }
+    failDelete = false;
+    await syncFolder(store, folder);
+    expect(docs.containsKey('config.json'), isFalse);
+    docs['config.json'] = utf8.encode(legacy);
+    await syncFolder(store, folder);
+    expect(docs.containsKey('config.json'), isFalse);
+    expect(utf8.decode(docs['other.json']!), 'untouched');
+    expect(store.identity.pin, pin);
+    expect(store.config.peers, isEmpty);
+  });
+
+  test('failed revocation remains visible and durable until a verified retry commits', () async {
+    var reject = false;
+    final store = create(
+      protect: (bytes, seal) async {
+        if (reject && seal) throw FileSystemException('write failed');
+        return protectIdentity(bytes, seal);
+      },
+    );
+    await store.open();
+    final target = Peer('127.0.0.1:1234', 'x' * 32, pin: 'b' * 64);
+    final other = Peer('127.0.0.1:1235', 'y' * 32, pin: 'c' * 64);
+    store.config.peers.addAll([target, other]);
+    await store.saveConfig();
+    final before = await privateFile.readAsBytes();
+    final app = AppController(store, PlatformServices(store));
+    stores.remove(store);
+    addTearDown(app.close);
+    reject = true;
+    final error = app.errors.stream.first;
+    await app.run(() => app.forgetPeer(target));
+    expect(userMessage(await error), contains('Device still paired'));
+    expect(store.config.peers, [target, other]);
+    expect(await privateFile.readAsBytes(), before);
+    final reopened = create();
+    await reopened.open();
+    expect(reopened.config.peers.map((p) => p.key), [target.key, other.key]);
+    reject = false;
+    // No real discovery/listener on the test host.
+    store.config.mode = 'syncthing';
+    await app.forgetPeer(target);
+    expect(store.config.peers, [other]);
+    final after = create();
+    await after.open();
+    expect(after.config.peers.single.key, other.key);
+    expect(after.identity.pin, store.identity.pin);
   });
 
   test('release manifest disables plaintext and backup', () async {

@@ -227,12 +227,35 @@ class CardStore {
 
   Future<void> saveConfig() => _serial(() async {
     config.autoEnableBackgroundSync();
+    await _persist(config.toJson(), verifyInstalled: true);
+    changes.add(null);
+  });
+
+  Future<void> forgetPeer(Peer peer) => _serial(() async {
+    // Rediscovery may replace the address while we wait. Match the grant,
+    // not a mutable endpoint or a later pairing with the same device ID.
+    bool matches(Peer p) => p.pin == peer.pin && p.key == peer.key;
+    if (!config.peers.any(matches)) return;
+    final settings = config.toJson();
+    settings['peers'] = [
+      for (final p in config.peers)
+        if (!matches(p)) p.toJson(),
+    ];
+    await _persist(settings, verifyInstalled: false);
+    config.peers.removeWhere(matches);
+    changes.add(null);
+  });
+
+  Future<void> _persist(
+    Map<String, dynamic> settings, {
+    required bool verifyInstalled,
+  }) async {
     final record = jsonEncode({
       'schema': 2,
       'device': deviceId,
       'certificate': identity.certificate,
       'privateKey': identity.privateKey,
-      'settings': config.toJson(),
+      'settings': settings,
     });
     if (_verified != record) {
       final staged = File('${privateFile.path}.${const Uuid().v4()}.tmp');
@@ -245,17 +268,19 @@ class CardStore {
         if (await _readPrivate(staged) != record) {
           throw StateError('Identity verification failed');
         }
+        // The staged bytes have already passed OS unseal and exact readback.
+        // Rename is the revocation commit point: no fallible work after it.
         await staged.rename(privateFile.path);
-        if (await _readPrivate(privateFile) != record) {
-          throw StateError('Identity verification failed');
-        }
-        _verified = record;
-      } finally {
+      } catch (_) {
         if (await staged.exists()) await staged.delete();
+        rethrow;
       }
+      if (verifyInstalled && await _readPrivate(privateFile) != record) {
+        throw StateError('Identity verification failed');
+      }
+      _verified = record;
     }
-    changes.add(null);
-  });
+  }
 
   Future<void> _write(CardRecord card) async {
     await atomicWrite(

@@ -506,10 +506,13 @@ class _InboxPageState extends State<InboxPage> {
               ),
             ),
           ),
-          const Center(
+          Center(
             child: Text(
-              'Compare codes on both devices',
-              style: TextStyle(fontSize: 12, color: secondary),
+              session.allowed
+                  ? 'Waiting for the other device to confirm'
+                  : 'Compare codes on both devices',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: secondary),
             ),
           ),
           OverflowBar(
@@ -599,6 +602,8 @@ String userMessage(Object error) {
   }
   const safe = {
     'Choose a separate sync folder',
+    'Device still paired. Check local storage and try removing it again.',
+    'Content synced. Could not remove old pairing data. Check folder access and retry.',
     'Cannot open link',
     'Unsupported image',
     'Folder files cannot exceed 20 MiB',
