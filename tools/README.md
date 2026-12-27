@@ -1,6 +1,6 @@
 # Release tooling
 
-For isolated, non-publishing APK and AAB builds, see [unsigned Android verification](android_verify/README.md).
+For isolated, non-publishing APK and AAB builds, see [unsigned Android verification](android_verify/README.md). The [disabled F-Droid draft](fdroid/README.md) tracks packaging inputs, license evidence and Linux validation gaps.
 
 Run `Package.ps1` from a Windows x64 checkout after restoring dependencies. It builds an obfuscated Release with debug information retained only in the ignored `.tmp/symbols` folder, stages the full runtime, includes license notices, rejects common private-path/token patterns, and writes a ZIP and SHA-256 sidecar in `dist`.
 

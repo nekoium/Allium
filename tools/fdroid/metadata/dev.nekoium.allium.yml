@@ -1,0 +1,40 @@
+Categories:
+  - File Transfer
+License: MIT
+SourceCode: https://github.com/nekoium/Allium
+IssueTracker: https://github.com/nekoium/Allium/issues
+Changelog: https://github.com/nekoium/Allium/releases
+
+AutoName: Allium
+Summary: Share text, images and files between your devices
+Description: |-
+  Keep a temporary inbox across devices. Pair devices on a trusted network
+  or use a shared folder. Copy items out or save attachments before clearing
+  the inbox. LAN transfers use plain HTTP, not encrypted transport.
+
+RepoType: git
+Repo: https://github.com/nekoium/Allium.git
+
+Builds:
+  - versionName: 0.2.4
+    versionCode: 8
+    disable: Review only; contains ML Kit and Play services pending Allium issue 48
+    commit: 06720516e8e89be3f2d419a6ee401e3c738ff731
+    output: out/a/unsigned.apk
+    srclibs:
+      - flutter@ae9b586f34a8443573f82ef57c3bf914a908cbf7
+    prebuild:
+      - export CI=true FLUTTER_SUPPRESS_ANALYTICS=true
+      - $$flutter$$/bin/flutter precache --android
+      - $$flutter$$/bin/flutter pub get --enforce-lockfile
+    build:
+      - export FLUTTER_ROOT=$(realpath $$flutter$$)
+      - export GRADLE=$(command -v gradle)
+      - python3 tools/android_verify/build.py out --single
+    ndk: r28c
+
+AutoUpdateMode: None
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+UpdateCheckData: pubspec.yaml|version:\s*[\d.]+\+(\d+)||v([\d.]+)
+CurrentVersion: 0.2.4
+CurrentVersionCode: 8
