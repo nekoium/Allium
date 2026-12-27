@@ -20,19 +20,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
-class _AndroidSettings extends PlatformServices {
-  _AndroidSettings(super.store);
-
-  @override
-  bool get isAndroid => true;
-  @override
-  bool get isWindows => false;
-  @override
-  bool get isMac => false;
-  @override
-  Future<Map<String, bool>> systemState() async => {'notifications': true};
-}
-
 class _ControlledCopy extends PlatformServices {
   _ControlledCopy(super.store);
   final requests = <Completer<void>>[];
@@ -46,6 +33,19 @@ class _ControlledCopy extends PlatformServices {
 }
 
 class _RealHttpOverrides extends HttpOverrides {}
+
+class _AndroidSettings extends PlatformServices {
+  _AndroidSettings(super.store);
+
+  @override
+  bool get isAndroid => true;
+  @override
+  bool get isWindows => false;
+  @override
+  bool get isMac => false;
+  @override
+  Future<Map<String, bool>> systemState() async => {'notifications': true};
+}
 
 class _StatusController extends AppController {
   _StatusController(super.store, super.platform);
