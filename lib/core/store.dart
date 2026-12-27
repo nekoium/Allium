@@ -185,12 +185,11 @@ class CardStore {
       }
     }
     // Skip the atomic write + flush on cold launch when nothing changed.
-    if (!persisted || config.autoEnableBackgroundSync()) await saveConfig();
+    if (!persisted) await saveConfig();
     await scan();
   }
 
   Future<void> saveConfig() => _serial(() async {
-    config.autoEnableBackgroundSync();
     final file = File(p.join(directory.path, 'config.json'));
     Map<String, dynamic> data = {};
     // A malformed config is surfaced, never overwritten with silent defaults.

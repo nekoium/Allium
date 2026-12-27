@@ -1,3 +1,5 @@
 tools/check-apple.sh text eol=lf
 ios/Podfile text eol=lf
 macos/Podfile text eol=lf
+third_party/qr_code_scanner_plus/** text eol=lf
+tools/check-android-scanner.sh text eol=lf

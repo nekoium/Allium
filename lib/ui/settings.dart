@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../controller.dart';
 import '../core/pairing.dart';
@@ -76,11 +77,16 @@ class _SettingsPageState extends State<SettingsPage>
     ),
   );
 
-  Future<void> _background(bool value) async {
-    setState(() => app.store.config.chooseBackgroundSync(value));
-    await app.store.saveConfig();
-    await app.platform.updateBackgroundSync();
-    if (mounted) await _readSystem();
+  bool changingSession = false;
+
+  Future<void> _background(bool start) async {
+    setState(() => changingSession = true);
+    try {
+      await app.run(() => app.setBackgroundSession(start));
+      if (mounted) await _readSystem();
+    } finally {
+      if (mounted) setState(() => changingSession = false);
+    }
   }
 
   Future<void> _readStartup() async {
@@ -99,6 +105,20 @@ class _SettingsPageState extends State<SettingsPage>
     } finally {
       if (mounted) setState(() => changingStartup = false);
     }
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('https://github.com/nekoium/Allium/blob/main/PRIVACY.md'),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on Exception {
+      // A missing browser can either throw or return false.
+    }
+    throw const FormatException('Cannot open link');
   }
 
   Future<void> _scan() async {
@@ -191,10 +211,9 @@ class _SettingsPageState extends State<SettingsPage>
         (apple && system?['denied'] == true);
     final loading = (app.platform.isAndroid || apple) && system == null;
     final restricted = system?['restricted'] == true;
-    final stopped =
-        config.hasActiveSync &&
-        config.backgroundSync &&
-        system?['running'] == false;
+    final running = system?['running'] == true;
+    final hidden = system?['syncVisible'] == false;
+    final canStart = config.hasActiveSync && !loading && !restricted && !hidden;
     final pairing = app.pairing;
     final self = pairing.self;
     final pending = pairing.pending;
@@ -241,29 +260,38 @@ class _SettingsPageState extends State<SettingsPage>
         if (app.platform.isAndroid) ...[
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: Text('Background sync'),
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Background sync'),
+                      Text(
+                        running
+                            ? 'Syncing · Up to 15 minutes'
+                            : config.hasActiveSync
+                            ? 'One sync · Up to 15 minutes'
+                            : config.mode == 'lan'
+                            ? 'Pair a device first'
+                            : 'Choose a folder first',
+                        style: const TextStyle(color: secondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              Switch(
-                value:
-                    config.backgroundSync &&
-                    system != null &&
-                    !restricted &&
-                    !stopped,
-                onChanged: system == null || restricted || stopped
+              TextButton(
+                onPressed: changingSession || (!running && !canStart)
                     ? null
-                    : (value) => app.run(() => _background(value)),
+                    : () => _background(!running),
+                child: Text(running ? 'Stop' : 'Start'),
               ),
             ],
           ),
-          if (restricted || stopped)
-            _blocked(
-              restricted ? 'Restricted by Android' : 'Background sync stopped',
-              'background',
-            ),
+          if (hidden && !denied)
+            _blocked('Allow the sync notification', 'notifications'),
+          if (restricted) _blocked('Restricted by Android', 'background'),
         ],
         if (app.platform.isWindows) ...[
           Row(
@@ -488,6 +516,16 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ],
+        if (app.platform.isAndroid)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => app.run(_openPrivacyPolicy),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Privacy policy'),
+            ),
+          ),
       ],
     );
   }
