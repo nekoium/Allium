@@ -8,9 +8,10 @@ Changelog: https://github.com/nekoium/Allium/releases
 AutoName: Allium
 Summary: Share text, images and files between your devices
 Description: |-
-  Keep a temporary inbox across devices. Pair devices on a trusted network
-  or use a shared folder. Copy items out or save attachments before clearing
-  the inbox. LAN transfers use plain HTTP, not encrypted transport.
+  Keep a temporary inbox across devices. Pair compatible devices for encrypted
+  LAN sync or use a trusted shared folder. When upgrading from plaintext LAN
+  sync, update both devices and pair again. Save attachments before clearing
+  the inbox.
 
 RepoType: git
 Repo: https://github.com/nekoium/Allium.git
@@ -18,8 +19,8 @@ Repo: https://github.com/nekoium/Allium.git
 Builds:
   - versionName: 0.2.4
     versionCode: 8
-    disable: Review only; pending transport integration, release tag and final audit
-    commit: 701cdb1ab849b4911bd0b79c94bbdb047637ffcb
+    disable: Review only; pending release tag and distribution decision
+    commit: 863e45d9dbb6f282df855085ec9562f8566f85ec
     output: out/a/unsigned.apk
     srclibs:
       - flutter@ae9b586f34a8443573f82ef57c3bf914a908cbf7
