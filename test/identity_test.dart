@@ -183,39 +183,57 @@ void main() {
     }
   });
 
-  test('Stop and immediate restart cannot resume a stale SAF cleanup', () async {
-    final store = create();
-    await store.open();
-    final entered = Completer<void>(), resume = Completer<void>();
-    var generation = 10;
-    final removed = <int>[];
-    messenger.setMockMethodCallHandler(native, (call) async {
-      final ticket = call.arguments['generation'] as int;
-      if (call.method == 'list') return <String>[];
-      if (call.method == 'read') {
-        if (ticket == 10) {
-          entered.complete();
-          await resume.future;
+  test(
+    'Stop and immediate restart cannot resume a stale SAF cleanup',
+    () async {
+      final store = create();
+      await store.open();
+      final entered = Completer<void>(), resume = Completer<void>();
+      var generation = 10;
+      final removed = <int>[];
+      messenger.setMockMethodCallHandler(native, (call) async {
+        final ticket = call.arguments['generation'] as int;
+        if (call.method == 'list') return <String>[];
+        if (call.method == 'read') {
+          if (ticket == 10) {
+            entered.complete();
+            await resume.future;
+          }
+          return utf8.encode(legacy);
         }
-        return utf8.encode(legacy);
-      }
-      if (call.method == 'removeLegacyConfig') {
-        if (ticket != generation) throw PlatformException(code: 'folder_cancelled');
-        removed.add(ticket);
-      }
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-    AndroidSyncFolder folder(int ticket) => AndroidSyncFolder('content://test/tree/isolated', ticket);
-    final stale = syncFolder(store, folder(10), cancelled: () => generation != 10);
-    await entered.future;
-    generation = 12;
-    resume.complete();
-    await stale;
-    await expectLater(syncFolder(store, folder(11)), throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'folder_cancelled')));
-    await syncFolder(store, folder(12));
-    expect(removed, [12]);
-  });
+        if (call.method == 'removeLegacyConfig') {
+          if (ticket != generation)
+            throw PlatformException(code: 'folder_cancelled');
+          removed.add(ticket);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      AndroidSyncFolder folder(int ticket) =>
+          AndroidSyncFolder('content://test/tree/isolated', ticket);
+      final stale = syncFolder(
+        store,
+        folder(10),
+        cancelled: () => generation != 10,
+      );
+      await entered.future;
+      generation = 12;
+      resume.complete();
+      await stale;
+      await expectLater(
+        syncFolder(store, folder(11)),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'folder_cancelled',
+          ),
+        ),
+      );
+      await syncFolder(store, folder(12));
+      expect(removed, [12]);
+    },
+  );
 
   test('SAF cleanup is scoped, follows publication, retries old writers and never deletes unrelated data', () async {
     await oldFile.writeAsString(legacy);

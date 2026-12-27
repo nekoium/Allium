@@ -138,28 +138,31 @@ void main() {
     expect(file.lastModifiedSync(), before);
   });
 
-  test('cold open migrates folder once without granting background access', () async {
-    final a = await store('a');
-    final file = File('${a.directory.path}/config.json');
-    await a.privateFile.delete();
-    await file.writeAsString(
-      jsonEncode({
-        a.deviceId: {...a.config.toJson(), 'folder': '${temp.path}/shared'},
-      }),
-    );
-    final b = CardStore(a.directory, a.deviceId, clock: () => now);
-    await b.open();
-    stores.add(b);
-    expect(b.config.legacyBackgroundChoice, isNull);
-    expect(b.config.toJson(), isNot(contains('backgroundSync')));
-    expect(jsonDecode(await file.readAsString()), {'localIdentity': 2});
-    file.setLastModifiedSync(DateTime(2000));
-    final before = file.lastModifiedSync();
-    final c = CardStore(a.directory, a.deviceId, clock: () => now);
-    await c.open();
-    stores.add(c);
-    expect(file.lastModifiedSync(), before);
-  });
+  test(
+    'cold open migrates folder once without granting background access',
+    () async {
+      final a = await store('a');
+      final file = File('${a.directory.path}/config.json');
+      await a.privateFile.delete();
+      await file.writeAsString(
+        jsonEncode({
+          a.deviceId: {...a.config.toJson(), 'folder': '${temp.path}/shared'},
+        }),
+      );
+      final b = CardStore(a.directory, a.deviceId, clock: () => now);
+      await b.open();
+      stores.add(b);
+      expect(b.config.legacyBackgroundChoice, isNull);
+      expect(b.config.toJson(), isNot(contains('backgroundSync')));
+      expect(jsonDecode(await file.readAsString()), {'localIdentity': 2});
+      file.setLastModifiedSync(DateTime(2000));
+      final before = file.lastModifiedSync();
+      final c = CardStore(a.directory, a.deviceId, clock: () => now);
+      await c.open();
+      stores.add(c);
+      expect(file.lastModifiedSync(), before);
+    },
+  );
 
   test(
     'drag adjusts only moved timestamp and TTL; middle, bottom and top',
