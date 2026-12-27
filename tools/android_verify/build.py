@@ -33,7 +33,8 @@ def export(dest, revision, flutter):
     dest.mkdir(parents=True)
     source = dest / 'source'
     archive = dest / 'source.zip'
-    run('git', 'archive', '--format=zip', '-o', archive, revision)
+    # Match the measured Windows export even under a different global Git config.
+    run('git', '-c', 'core.autocrlf=true', 'archive', '--format=zip', '-o', archive, revision)
     with zipfile.ZipFile(archive) as z:
         z.extractall(source)
     # Android-only export: avoid desktop plugin symlinks on Windows hosts.
@@ -78,7 +79,7 @@ def prepare(source):
     script = android / 'app/build.gradle.kts'
     original = script.read_text()
     guard = 'check(hasReleaseSigning) {'
-    if original.count(guard) != 1:
+    if original.count(guard) != 1 or original.count('// Refuse unsigned releases') != 1:
         raise RuntimeError('Review signing gate before updating verification build')
     script.write_text(original.replace(guard, 'check(hasReleaseSigning || verificationOnly) {')
                       .replace('// Refuse unsigned releases', '''
@@ -94,14 +95,27 @@ if (verificationOnly) {
 def build(source, gradle):
     prepare(source)
     run(gradle, *OPTIONS, '-Pdisable-abi-filtering=true', ':app:verifyUnsigned', cwd=source / 'android')
+    collect(source)
+
+
+def collect(source):
     for ext, relative in OUTPUTS.items():
         path = source / 'build/app/outputs' / relative
         with zipfile.ZipFile(path) as archive:
+            prefix = 'base/lib/' if ext == 'aab' else 'lib/'
+            libraries = {n.removeprefix(prefix) for n in archive.namelist()
+                         if n.startswith(prefix) and n.endswith('.so')}
+            if (not {'arm64-v8a/libapp.so', 'arm64-v8a/libflutter.so'} <= libraries
+                    or any(not n.startswith('arm64-v8a/') for n in libraries)):
+                raise RuntimeError(f'{ext}: unexpected ABI or missing Flutter library')
             if any(re.match(r'META-INF/.*\.(SF|RSA|DSA|EC)$', name, re.I) for name in archive.namelist()):
                 raise RuntimeError('Unexpected JAR signature')
             if path.read_bytes()[archive.start_dir - 16:archive.start_dir] == b'APK Sig Block 42':
                 raise RuntimeError('Unexpected APK signing block')
         shutil.copyfile(path, source.parent / f'unsigned.{ext}')
+    inputs = {name: hashlib.sha256((source / name).read_bytes()).hexdigest() for name in (
+        'pubspec.lock', 'build/app/outputs/sdk-dependencies/release/sdkDependencies.txt')}
+    (source.parent / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
 
 
 def main():
@@ -128,7 +142,10 @@ def main():
     if args.single:
         return 0
     build(export(output / 'different-path', revision, flutter), gradle)
-    passed = True
+    passed = ((output / 'a/inputs.json').read_bytes() ==
+              (output / 'different-path/inputs.json').read_bytes())
+    if not passed:
+        print('Dependency inputs differ; inspect both inputs.json files')
     for ext in OUTPUTS:
         report = compare(*(output / folder / f'unsigned.{ext}' for folder in ('a', 'different-path')))
         (output / f'{ext}.json').write_text(json.dumps(report, indent=2) + '\n')
