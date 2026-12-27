@@ -67,6 +67,10 @@ public class QRView:NSObject,FlutterPlatformView {
     }
 
     deinit {
+        channel.setMethodCallHandler(nil)
+        previewView.onLayout = nil
+        scanner?.onCodesDetected = nil
+        scanner?.onScanningStarted = nil
         scanner?.stopScanning()
     }
 
@@ -138,7 +142,8 @@ public class QRView:NSObject,FlutterPlatformView {
 
         // Set scanArea if provided.
         if (scanAreaWidth != 0 && scanAreaHeight != 0) {
-            scanner?.onScanningStarted = {
+            scanner?.onScanningStarted = { [weak self] in
+                guard let self = self else { return }
                 self.scanner?.scanRect = CGRect(x: Double(midX) - (scanAreaWidth / 2), y: Double(midY) - (scanAreaHeight / 2), width: scanAreaWidth, height: scanAreaHeight)
 
                 // Set offset if provided.

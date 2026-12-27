@@ -41,8 +41,11 @@ class QRView(
     private var barcodeView: CustomFramingRectBarcodeView? = null
     private var unRegisterLifecycleCallback: UnRegisterLifecycleCallback? = null
 
+    private var disposed = false
+    private var permissionBinding = QrShared.binding
+
     init {
-        QrShared.binding?.addRequestPermissionsResultListener(this)
+        permissionBinding?.addRequestPermissionsResultListener(this)
 
         channel.setMethodCallHandler(this)
 
@@ -51,25 +54,33 @@ class QRView(
                 if (!isPaused && hasCameraPermission) barcodeView?.pause()
 
             },
+            onDestroy = { dispose() },
             onResume = {
-                if (!hasCameraPermission && !isRequestingPermission) checkAndRequestPermission()
-                else if (!isPaused && hasCameraPermission) barcodeView?.resume()
+                if (!disposed) {
+                    if (!hasCameraPermission && !isRequestingPermission) checkAndRequestPermission()
+                    else if (!isPaused && hasCameraPermission) barcodeView?.resume()
+                }
             }
         )
     }
 
     override fun dispose() {
+        if (disposed) return
+        disposed = true
+        channel.setMethodCallHandler(null)
         unRegisterLifecycleCallback?.invoke()
-
-        QrShared.binding?.removeRequestPermissionsResultListener(this)
-
+        unRegisterLifecycleCallback = null
+        permissionBinding?.removeRequestPermissionsResultListener(this)
+        permissionBinding = null
+        barcodeView?.stopDecoding()
         barcodeView?.pause()
         barcodeView = null
     }
 
-    override fun getView(): View = initBarCodeView()
+    override fun getView(): View? = if (disposed) null else initBarCodeView()
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (disposed) return result.notImplemented()
         @Suppress("UNCHECKED_CAST")
         when (call.method) {
             "startScan" -> startScan(call.arguments as? List<Int>, result)
@@ -248,6 +259,7 @@ class QRView(
         barcodeView.decodeContinuous(
             object : BarcodeCallback {
                 override fun barcodeResult(result: BarcodeResult) {
+                    if (disposed) return
                     if (allowedBarcodeTypes.isEmpty() || allowedBarcodeTypes.contains(result.barcodeFormat)) {
                         val code = mapOf(
                             "code" to result.text,
@@ -277,6 +289,7 @@ class QRView(
         override fun previewSized() = Unit
 
         override fun previewStarted() {
+            if (disposed) return
             channel.invokeMethod(CHANNEL_METHOD_ON_CAMERA_STARTED, null)
         }
 
@@ -285,7 +298,7 @@ class QRView(
         override fun cameraError(error: Exception) {
             // Without the permission the camera can't open; that is reported through
             // onPermissionSet, and the camera starts once the permission is granted.
-            if (!hasCameraPermission) return
+            if (disposed || !hasCameraPermission) return
             channel.invokeMethod(
                 CHANNEL_METHOD_ON_CAMERA_ERROR,
                 error.message ?: error.javaClass.simpleName
@@ -347,7 +360,7 @@ class QRView(
         permissions: Array<out String>,
         grantResults: IntArray
     ): Boolean {
-        if (requestCode != cameraRequestCode) return false
+        if (disposed || requestCode != cameraRequestCode) return false
         isRequestingPermission = false
 
         val permissionGranted =
@@ -421,4 +434,3 @@ class QRView(
         private const val ERROR_MESSAGE_FLASH_NOT_FOUND = "This device doesn't support flash"
     }
 }
-

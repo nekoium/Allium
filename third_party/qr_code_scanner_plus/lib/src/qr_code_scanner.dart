@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 import 'dart:math' show min;
+import 'dart:ui' as ui show channelBuffers;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -145,9 +146,10 @@ class _QRViewState extends State<QRView> {
 
   @override
   void dispose() {
-    super.dispose();
     WidgetsBinding.instance.removeObserver(_observer);
+    _channel = null;
     controller?._disposeImpl();
+    super.dispose();
   }
 
   /// iOS reads the view's size through this key, so [QRView.key] can be any
@@ -161,6 +163,7 @@ class _QRViewState extends State<QRView> {
       _sizeKey,
       channel,
       overlay: widget.overlay,
+      isCurrent: () => mounted && channel == _channel,
     );
   }
 
@@ -212,6 +215,7 @@ class _QRViewState extends State<QRView> {
     final channel = MethodChannel(
       'net.touchcapture.qr.flutterqrplus/qrview_$id',
     );
+    controller?._disposeImpl();
     _channel = channel;
 
     final newController = QRViewController._(
@@ -224,8 +228,6 @@ class _QRViewState extends State<QRView> {
     };
     newController._onCameraStarted = () => _clearCameraError(newController);
 
-    // Dispose the previous controller if it exists
-    controller?._disposeImpl();
     controller = newController;
     if (_cameraError != null) setState(() => _cameraError = null);
 
@@ -402,6 +404,7 @@ class QRViewController {
   ) : _channel = channel,
       _cameraFacing = cameraFacing {
     _channel.setMethodCallHandler((call) async {
+      if (disposed) return;
       switch (call.method) {
         case 'onRecognizeQR':
           final args = call.arguments;
@@ -468,7 +471,13 @@ class QRViewController {
   ) async {
     // We need to update the dimension before the scan is started.
     try {
-      await QRViewController.updateDimensions(key, _channel, overlay: overlay);
+      await QRViewController.updateDimensions(
+        key,
+        _channel,
+        overlay: overlay,
+        isCurrent: () => !disposed,
+      );
+      if (disposed) return; // iOS layout can outlive a cancelled route.
       return await _channel.invokeMethod(
         'startScan',
         barcodeFormats?.map((e) => e.asInt()).toList() ?? [],
@@ -610,6 +619,10 @@ class QRViewController {
       return;
     }
     disposed = true;
+    _channel.setMethodCallHandler(null);
+    // This view ID won't be reused. Never buffer a late pairing credential.
+    ui.channelBuffers.resize(_channel.name, 0);
+    ui.channelBuffers.allowOverflow(_channel.name, true);
     _onCameraError = null;
     _onCameraStarted = null;
     // Nobody awaits this, so a failure (no scanner, or the native view is
@@ -631,10 +644,12 @@ class QRViewController {
     GlobalKey key,
     MethodChannel channel, {
     QrScannerOverlayShape? overlay,
+    bool Function()? isCurrent,
   }) async {
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       // Add small delay to ensure the render box is loaded
       await Future.delayed(const Duration(milliseconds: 300));
+      if (isCurrent?.call() == false) return false;
       final renderBox = key.currentContext?.findRenderObject();
       if (renderBox is! RenderBox) return false;
       try {

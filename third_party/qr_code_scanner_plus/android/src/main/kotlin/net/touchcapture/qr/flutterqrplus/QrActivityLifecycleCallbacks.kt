@@ -14,6 +14,7 @@ class UnRegisterLifecycleCallback(
 fun Activity.registerLifecycleCallbacks(
     onPause: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
+    onDestroy: (() -> Unit)? = null,
 ): UnRegisterLifecycleCallback {
     val callback = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityPaused(p0: Activity) {
@@ -26,7 +27,9 @@ fun Activity.registerLifecycleCallbacks(
 
         override fun onActivityStarted(p0: Activity) = Unit
 
-        override fun onActivityDestroyed(p0: Activity) = Unit
+        override fun onActivityDestroyed(p0: Activity) {
+            if (p0 == this@registerLifecycleCallbacks) onDestroy?.invoke()
+        }
 
         override fun onActivitySaveInstanceState(p0: Activity, p1: Bundle) = Unit
 
