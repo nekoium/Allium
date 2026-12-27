@@ -12,7 +12,8 @@ const pkg = 'dev.nekoium.allium';
 const adb = async (...args) => (await promisify(execFile)('adb', ['-s', serial, ...args],
   { windowsHide: true, maxBuffer: 8 << 20, timeout: 20000 })).stdout.trim();
 const shell = (...args) => adb('shell', ...args);
-assert.equal(await shell('getprop', 'ro.boot.qemu.avd_name'), 'Allium47');
+assert.match(await shell('getprop', 'ro.boot.qemu.avd_name'), /^Allium47(Batch)?$/);
+const cap = process.argv.includes('--cap');
 await shell('run-as', pkg, 'id'); // Refuse a non-debuggable install before pm clear.
 const api = Number(await shell('getprop', 'ro.build.version.sdk'));
 const running = async () => (await shell('dumpsys', 'activity', 'services', pkg)).includes('isForeground=true');
@@ -69,14 +70,13 @@ const peer = createServer((req, res) => {
   res.setHeader('Content-Length', file.length);
   if (!slow) return res.end(file);
   const timer = setInterval(() => {
-    res.write(file.subarray(sent, sent += 65536));
+    res.write(file.subarray(sent, sent += cap ? 16384 : 65536));
     if (sent >= file.length) res.end();
-  }, 150);
+  }, cap ? 700 : 150);
   res.on('close', () => clearInterval(timer));
 });
 await new Promise((resolve, reject) => peer.once('error', reject).listen(19477, '127.0.0.1', resolve));
-try {
-  await adb('reverse', port, port);
+async function exercise() {
   console.log('API', api, 'disposable AVD: clearing debug app data');
   assert.equal(await shell('pm', 'clear', pkg), 'Success');
   const permission = action => shell('pm', action, pkg, 'android.permission.POST_NOTIFICATIONS');
@@ -98,6 +98,33 @@ try {
     assert.equal(await running(), false);
   }
   console.log('PASS setup and upgrade (inferred and explicit)');
+  if (cap) {
+    assert.equal(original, 'null', 'Use the unmodified Android time budget');
+    await start();
+    const started = Date.now();
+    await home();
+    connected = true;
+    await until(() => sent > 0, 'first chunk');
+    console.log('Cap test started', new Date(started).toISOString());
+    let previous = 0;
+    while (Date.now() - started < 890000) {
+      await wait(Math.min(60000, 890000 - (Date.now() - started)));
+      assert(await running());
+      assert(sent > previous && sent < file.length);
+      previous = sent;
+      console.log('active', Date.now() - started, 'ms;', sent, 'bytes');
+    }
+    await stopped(25000);
+    const elapsed = Date.now() - started;
+    assert(elapsed >= 898000 && elapsed < 915000);
+    await wait(2500);
+    const snapshot = [sent, requests];
+    await wait(5000);
+    assert.deepEqual([sent, requests], snapshot);
+    assert.match(await shell('run-as', pkg, 'ls', 'files/Allium/cards'), new RegExp(card.id));
+    console.log('PASS hard cap', elapsed, 'ms;', sent, 'bytes; pending, no further traffic');
+    return;
+  }
   if (api >= 33) {
     await permission('revoke');
     await shell('pm', 'set-permission-flags', pkg, 'android.permission.POST_NOTIFICATIONS', 'user-fixed');
@@ -167,10 +194,14 @@ try {
   await button('Start', false);
   assert.equal(await running(), false);
   console.log('PASS deliberate restart, verified 24 MiB, completion and resume');
+}
+try {
+  await adb('reverse', port, port);
+  await exercise();
 } finally {
   peer.closeAllConnections();
   peer.close();
-  if (api >= 35) {
+  if (!cap && api >= 35) {
     if (original === 'null') await setting('delete'); else await setting('put', original);
   }
   await shell('cmd', 'statusbar', 'collapse');

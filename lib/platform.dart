@@ -589,8 +589,26 @@ class PlatformServices with WindowListener, TrayListener {
     String selection, {
     bool Function()? cancelled,
   }) async {
+    if (isAndroid) {
+      final generation = await native.invokeMethod<int>('folderGeneration');
+      if (generation == null || cancelled?.call() == true) return;
+      try {
+        await syncFolder(
+          store,
+          AndroidSyncFolder(selection, generation),
+          cancelled: cancelled,
+        );
+      } on PlatformException catch (error) {
+        if (error.code != 'folder_cancelled') rethrow;
+      }
+      return;
+    }
     if (!isApple) {
-      return syncFolder(store, folder(selection), cancelled: cancelled);
+      return syncFolder(
+        store,
+        DirectorySyncFolder(Directory(selection)),
+        cancelled: cancelled,
+      );
     }
     // The bookmark stays device-local. Never treat a synced string as a path.
     final path = await native.invokeMethod<String>('beginFolder', selection);
@@ -601,10 +619,6 @@ class PlatformServices with WindowListener, TrayListener {
       await native.invokeMethod<void>('endFolder');
     }
   }
-
-  SyncFolder folder(String path) => Platform.isAndroid
-      ? AndroidSyncFolder(path)
-      : DirectorySyncFolder(Directory(path));
 
   // Each request runs in one native UI-thread turn, including the foreground
   // check. A queued blur must not hide a window that has since reactivated.
@@ -677,33 +691,35 @@ class PlatformServices with WindowListener, TrayListener {
 }
 
 class AndroidSyncFolder implements SyncFolder {
-  AndroidSyncFolder(this.tree);
+  AndroidSyncFolder(this.tree, this.generation);
   final String tree;
+  final int generation;
+  Map<String, Object> get _pass => {'tree': tree, 'generation': generation};
   @override
   Future<List<String>> list(String subdirectory) async =>
       (await native.invokeListMethod<String>('list', {
-        'tree': tree,
+        ..._pass,
         'path': subdirectory,
       })) ??
       [];
   @override
-  Future<List<int>?> read(String relativePath) => native
-      .invokeMethod<Uint8List>('read', {'tree': tree, 'path': relativePath});
+  Future<List<int>?> read(String relativePath) =>
+      native.invokeMethod<Uint8List>('read', {..._pass, 'path': relativePath});
   @override
   Future<void> write(String relativePath, List<int> bytes) =>
       native.invokeMethod<void>('write', {
-        'tree': tree,
+        ..._pass,
         'path': relativePath,
         'bytes': Uint8List.fromList(bytes),
       });
   @override
   Future<void> delete(String relativePath) =>
-      native.invokeMethod<void>('delete', {'tree': tree, 'path': relativePath});
+      native.invokeMethod<void>('delete', {..._pass, 'path': relativePath});
 
   @override
   Future<Stream<List<int>>?> readAttachment(String name) async {
     final path = await native.invokeMethod<String>('readAttachment', {
-      'tree': tree,
+      ..._pass,
       'name': name,
     });
     if (path == null) return null;
@@ -721,7 +737,7 @@ class AndroidSyncFolder implements SyncFolder {
   @override
   Future<void> writeAttachment(String name, File source) =>
       native.invokeMethod<void>('writeAttachment', {
-        'tree': tree,
+        ..._pass,
         'name': name,
         'source': source.absolute.path,
       });
@@ -729,7 +745,7 @@ class AndroidSyncFolder implements SyncFolder {
   @override
   Future<void> pruneAttachments(Set<String> retained) =>
       native.invokeMethod<void>('pruneAttachments', {
-        'tree': tree,
+        ..._pass,
         'retained': retained.toList(),
       });
 }

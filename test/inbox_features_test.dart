@@ -385,6 +385,46 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test(
+    'Android keeps one native ticket through pruning and drops stale passes',
+    () async {
+      final services = _AndroidServices(store);
+      const tree = 'content://fixture/tree/test';
+      int? generation = 7;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(native, (call) async {
+        if (call.method == 'folderGeneration') return generation;
+        final args = call.arguments as Map;
+        expect(args['tree'], tree);
+        calls.add('${call.method}:${args['generation']}');
+        if (call.method == 'list') return <String>[];
+        if (call.method == 'pruneAttachments') {
+          if (args['generation'] == 7) {
+            throw PlatformException(code: 'folder_cancelled');
+          }
+          if (args['generation'] == 10) throw PlatformException(code: 'files');
+        }
+        return null;
+      });
+      await services.syncSelectedFolder(tree);
+      expect(calls, ['list:7', 'read:7', 'write:7', 'pruneAttachments:7']);
+      calls.clear();
+      generation = null; // Hidden and no running session.
+      await services.syncSelectedFolder(tree);
+      generation = 9;
+      await services.syncSelectedFolder(tree, cancelled: () => true);
+      expect(calls, isEmpty);
+      await services.syncSelectedFolder(tree);
+      expect(calls, ['list:9', 'read:9', 'write:9', 'pruneAttachments:9']);
+      generation = 10;
+      await expectLater(
+        services.syncSelectedFolder(tree),
+        throwsA(isA<PlatformException>()),
+      );
+      await services.dispose();
+    },
+  );
+
   testWidgets('Android Start and Stop are actions, never a saved switch', (
     tester,
   ) async {

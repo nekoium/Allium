@@ -129,6 +129,7 @@ class BackgroundSyncService : Service() {
             if (intent != null && pending != null && visible(this)) {
                 try {
                     promote()
+                    FolderPass.invalidate()
                     current = this
                     changed(true)
                     checkLimits()
@@ -156,6 +157,8 @@ class BackgroundSyncService : Service() {
     private fun release() {
         handler.removeCallbacksAndMessages(null)
         if (current === this) {
+            // Cancel provider work before notifying Flutter or removing foreground status.
+            FolderPass.invalidate()
             current = null
             changed(false)
         }
