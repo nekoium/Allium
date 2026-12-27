@@ -13,8 +13,9 @@ import 'package:path_provider/path_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kDebugMode || !Platform.isAndroid)
+  if (!kDebugMode || !Platform.isAndroid) {
     throw StateError('Android debug only');
+  }
   final support = await getApplicationSupportDirectory();
   final local = await privateDirectory(support);
   const scope = '/dev.nekoium.allium.identitycheck/';
