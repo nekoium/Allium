@@ -26,7 +26,24 @@ String _range(int offset, int size) => 'bytes $offset-${size - 1}/$size';
 // Flush with backpressure. A healthy stream never has an overall deadline.
 Future<void> _sendBytes(IOSink sink, File file, int offset) async {
   const gap = Duration(seconds: 30);
-  await for (final chunk in file.openRead(offset).timeout(gap)) {
+  final bytes = file.openRead(offset);
+  if (sink is HttpResponse) {
+    // Response flushes can succeed after a disconnect. Bind the source to
+    // this response so socket cancellation and backpressure reach its reader.
+    sink.deadline = gap;
+    try {
+      await sink.addStream(
+        bytes.map((chunk) {
+          sink.deadline = gap;
+          return chunk;
+        }),
+      );
+    } finally {
+      sink.deadline = null;
+    }
+    return;
+  }
+  await for (final chunk in bytes.timeout(gap)) {
     sink.add(chunk);
     await sink.flush().timeout(gap);
   }
