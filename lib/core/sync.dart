@@ -55,13 +55,16 @@ class _PeerConnection {
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
   bool supportsFiles = false, supportsLarge = false;
-  bool resumable = false;
+  bool resumable = false, transferring = false;
   int offset = 0;
   bool accepts(int size) =>
       supportsLarge && (resumable || size <= _legacyLimit);
   String? wanted;
 
   Future<HttpClientRequest> _open(String method, String path) async {
+    // Legacy file and image requests can share the record-exchange socket.
+    transferring =
+        path.startsWith('/v1/files/') || path.startsWith('/v1/images/');
     final req = await client
         .openUrl(method, Uri.parse('$address$path'))
         .timeout(const Duration(seconds: 4));
@@ -165,7 +168,18 @@ class PeerSync extends ChangeNotifier {
   final DateTime Function() clock;
   HttpServer? _server;
   bool _busy = false, _closed = false;
-  int _fileUploads = 0;
+  int _fileUploads = 0, _servingFiles = 0;
+  bool get transferring =>
+      _receiving.isNotEmpty ||
+      _sending.isNotEmpty ||
+      _servingFiles > 0 ||
+      _connections.any((connection) => connection.transferring);
+  bool get caughtUp =>
+      !transferring &&
+      !store.cards.any(store.pending) &&
+      store.config.peers.every(
+        (peer) => statusFor(peer).state == PeerConnectionState.synced,
+      );
   // Independent sockets keep the two-second record exchange free during a transfer.
   final _receiving = <String, Future<void>>{};
   final _sending = <(String, String), Future<void>>{};
@@ -439,7 +453,17 @@ class PeerSync extends ChangeNotifier {
       _server = await HttpServer.bind(address ?? InternetAddress.anyIPv4, 0);
     }
     _server!.listen((request) {
-      unawaited(_serve(request));
+      final payload =
+          (request.uri.path.startsWith('/v1/files/') ||
+              request.uri.path.startsWith('/v1/images/')) &&
+          request.headers[HttpHeaders.authorizationHeader]?.singleOrNull ==
+              'Bearer ${store.config.key}';
+      if (payload) _servingFiles++;
+      unawaited(
+        _serve(request).whenComplete(() {
+          if (payload) _servingFiles--;
+        }),
+      );
     });
   }
 
@@ -903,10 +927,16 @@ class DirectorySyncFolder implements SyncFolder {
   }
 }
 
-Future<void> syncFolder(CardStore store, SyncFolder folder) async {
+Future<void> syncFolder(
+  CardStore store,
+  SyncFolder folder, {
+  bool Function()? cancelled,
+}) async {
+  bool stopped() => cancelled?.call() ?? false;
   final incoming = <CardRecord>[];
   final retained = <String>{};
   for (final name in await folder.list('cards')) {
+    if (stopped()) return;
     if (!name.endsWith('.json') ||
         !idPattern.hasMatch(name.substring(0, name.length - 5))) {
       continue;
@@ -914,6 +944,7 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
     try {
       final bytes = await folder.read('cards/$name');
       if (bytes == null) continue;
+      if (stopped()) return;
       final card = CardRecord.fromJson(jsonDecode(utf8.decode(bytes)));
       if ('${card.id}.json' != name || card.size != null) continue;
       if (card.expired(store.clock())) {
@@ -944,22 +975,27 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       // Leave partial/conflict JSON untouched; retry on the next scan.
     }
   }
+  if (stopped()) return;
   await store.merge(incoming);
+  if (stopped()) return;
   // Preserve other devices' settings without adopting them on this device.
   final configBytes = await folder.read('config.json');
   Map<String, dynamic> config = {};
   if (configBytes != null) {
     config = Map<String, dynamic>.from(jsonDecode(utf8.decode(configBytes)));
   }
+  if (stopped()) return;
   config[store.deviceId] = store.config.toJson();
   final ownConfig = File('${store.directory.path}/config.json');
   await atomicWrite(ownConfig, utf8.encode(jsonEncode(config)));
+  if (stopped()) return;
   await folder.write('config.json', utf8.encode(jsonEncode(config)));
   for (final card in store.records) {
+    if (stopped()) return;
     if (!card.deleted &&
         card.image != null &&
         await store.imageFile(card.image!).exists()) {
-      if (await folder.read('images/${card.image}') == null) {
+      if (await folder.read('images/${card.image}') == null && !stopped()) {
         await folder.write(
           'images/${card.image}',
           await store.imageFile(card.image!).readAsBytes(),
@@ -972,9 +1008,11 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       if (!await file.exists()) continue;
       retained.add(name);
       if (await file.length() > maxFileBytes) continue;
+      if (stopped()) return;
       await folder.writeAttachment(name, file);
     }
+    if (stopped()) return;
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
-  await folder.pruneAttachments(retained);
+  if (!stopped()) await folder.pruneAttachments(retained);
 }

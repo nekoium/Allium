@@ -136,27 +136,31 @@ void main() {
     expect(file.lastModifiedSync(), before);
   });
 
-  test('cold open persists automatic background-sync changes once', () async {
-    final a = await store('a');
-    final file = File('${a.directory.path}/config.json');
-    final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-    data[a.deviceId]['folder'] = '${temp.path}/shared';
-    await file.writeAsString(jsonEncode(data));
-    final b = CardStore(a.directory, a.deviceId, clock: () => now);
-    await b.open();
-    stores.add(b);
-    expect(b.config.backgroundSync, isTrue);
-    expect(
-      jsonDecode(await file.readAsString())[a.deviceId]['backgroundSync'],
-      isTrue,
-    );
-    file.setLastModifiedSync(DateTime(2000));
-    final before = file.lastModifiedSync();
-    final c = CardStore(a.directory, a.deviceId, clock: () => now);
-    await c.open();
-    stores.add(c);
-    expect(file.lastModifiedSync(), before);
-  });
+  test(
+    'cold open never grants background access for an existing folder',
+    () async {
+      final a = await store('a');
+      final file = File('${a.directory.path}/config.json');
+      final data =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      data[a.deviceId]['folder'] = '${temp.path}/shared';
+      await file.writeAsString(jsonEncode(data));
+      final b = CardStore(a.directory, a.deviceId, clock: () => now);
+      await b.open();
+      stores.add(b);
+      expect(b.config.legacyBackgroundChoice, isNull);
+      expect(
+        jsonDecode(await file.readAsString())[a.deviceId]['backgroundSync'],
+        isNull,
+      );
+      file.setLastModifiedSync(DateTime(2000));
+      final before = file.lastModifiedSync();
+      final c = CardStore(a.directory, a.deviceId, clock: () => now);
+      await c.open();
+      stores.add(c);
+      expect(file.lastModifiedSync(), before);
+    },
+  );
 
   test(
     'drag adjusts only moved timestamp and TTL; middle, bottom and top',

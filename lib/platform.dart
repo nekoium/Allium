@@ -63,21 +63,17 @@ class PlatformServices with WindowListener, TrayListener {
   Future<void> _dialogs = Future.value();
   bool _notifierReady = false;
   bool _desktopReady = false;
-  bool? _backgroundSync;
+  void Function(bool)? backgroundChanged;
 
-  Future<void> updateBackgroundSync({bool force = false}) async {
-    if (!Platform.isAndroid) return;
-    final enabled = store.config.backgroundSync && store.config.hasActiveSync;
-    if (!force && enabled == _backgroundSync) return;
-    // Retry a restricted background start on the next foreground resume only.
-    _backgroundSync = enabled;
-    try {
-      await native.invokeMethod<bool>('backgroundSync', enabled);
-    } catch (_) {
-      _backgroundSync = null;
-      rethrow;
+  Future<void> setBackgroundSession(bool start) async {
+    final running = await native.invokeMethod<bool>('backgroundSync', start);
+    if (start && running != true) {
+      throw StateError('Android could not start background sync');
     }
   }
+
+  Future<void> backgroundActivity() =>
+      native.invokeMethod<void>('backgroundActivity');
 
   Future<void> initialize() async {
     native.setMethodCallHandler((call) async {
@@ -86,6 +82,7 @@ class PlatformServices with WindowListener, TrayListener {
       } else if (call.method == 'canHideOnBlur' && isMac) {
         return canHideOnBlur;
       } else if (call.method == 'backgroundChanged') {
+        backgroundChanged?.call(call.arguments == true);
         events.add('systemChanged');
       } else if (call.method == 'activated') {
         // The Windows runner already restored the window before notifying us.
@@ -588,8 +585,13 @@ class PlatformServices with WindowListener, TrayListener {
     }
   }
 
-  Future<void> syncSelectedFolder(String selection) async {
-    if (!isApple) return syncFolder(store, folder(selection));
+  Future<void> syncSelectedFolder(
+    String selection, {
+    bool Function()? cancelled,
+  }) async {
+    if (!isApple) {
+      return syncFolder(store, folder(selection), cancelled: cancelled);
+    }
     // The bookmark stays device-local. Never treat a synced string as a path.
     final path = await native.invokeMethod<String>('beginFolder', selection);
     if (path == null) throw const FormatException('Folder unavailable');

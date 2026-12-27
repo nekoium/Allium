@@ -134,6 +134,7 @@ class MainActivity : FlutterActivity() {
                         "notifications" to (manager.areNotificationsEnabled() &&
                             manager.getNotificationChannel("cards")?.importance != NotificationManager.IMPORTANCE_NONE),
                         "restricted" to getSystemService(ActivityManager::class.java).isBackgroundRestricted,
+                        "syncVisible" to BackgroundSyncService.visible(this),
                         "running" to BackgroundSyncService.running
                     ))
                 } else if (call.method == "openSettings" || call.method == "openDownload") {
@@ -155,24 +156,15 @@ class MainActivity : FlutterActivity() {
                         result.error(if (download) "open" else "settings", null, null)
                     }
                 } else if (call.method == "backgroundSync") {
-                    val enabled = call.arguments == true
-                    val service = Intent(this, BackgroundSyncService::class.java)
-                    if (!enabled) {
-                        stopService(service)
-                        result.success(false)
-                    } else if (BackgroundSyncService.running) {
-                        result.success(true)
+                    if (call.arguments == true) {
+                        BackgroundSyncService.start(this, result)
                     } else {
-                        try {
-                            startForegroundService(service)
-                            result.success(true)
-                        } catch (_: IllegalStateException) {
-                            // Android restricts background starts/time budgets; retry on resume.
-                            result.success(false)
-                        } catch (_: SecurityException) {
-                            result.success(false)
-                        }
+                        BackgroundSyncService.stop()
+                        result.success(false)
                     }
+                } else if (call.method == "backgroundActivity") {
+                    BackgroundSyncService.activity()
+                    result.success(null)
                 } else if (call.method == "reserveBytes") {
                     result.success(TransferSpace.adjust(filesDir, (call.arguments as Number).toLong()))
                 } else if (call.method == "initImports") {

@@ -385,6 +385,59 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Android Start and Stop are actions, never a saved switch', (
+    tester,
+  ) async {
+    var visible = false;
+    var running = false;
+    final commands = <bool>[];
+    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32));
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'systemState') {
+        return {
+          'notifications': true,
+          'syncVisible': visible,
+          'running': running,
+        };
+      }
+      if (call.method == 'backgroundSync') {
+        running = call.arguments == true;
+        commands.add(running);
+        return running;
+      }
+      return null;
+    });
+    app = AppController(store, _AndroidServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app!));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Start'))
+          .onPressed,
+      isNull,
+    );
+    visible = true;
+    app!.platform.events.add('systemChanged');
+    await tester.pumpAndSettle();
+    expect(commands, isEmpty);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(commands, [true]);
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(commands, [true, false]);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    running = false; // Native timeout or notification Stop.
+    app!.platform.events.add('systemChanged');
+    await tester.pumpAndSettle();
+    expect(find.text('Start'), findsOneWidget);
+    expect(commands, [true, false, true]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Android permission and background restrictions update independently',
     (tester) async {
@@ -398,7 +451,7 @@ void main() {
           'running': true,
         },
       );
-      store.config.chooseBackgroundSync(true);
+      // The ongoing notification is independent of the card channel.
       app = AppController(store, _AndroidServices(store));
       await tester.pumpWidget(AlliumApp(controller: app!));
       await tester.tap(find.byTooltip('Settings'));
@@ -406,8 +459,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
-        [false, true],
+        [false],
       );
+      expect(find.text('Stop'), findsOneWidget);
       expect(find.text('Open settings'), findsOneWidget);
       notifications = true;
       restricted = true;
@@ -415,7 +469,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
-        [true, false],
+        [true],
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Stop'))
+            .onPressed,
+        isNotNull,
       );
       await tester.pumpWidget(const SizedBox());
     },
