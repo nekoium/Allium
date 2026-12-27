@@ -150,6 +150,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        IdentityProtection.register(flutterEngine.dartExecutor.binaryMessenger, noBackupFilesDir.absolutePath)
         FlutterEngineCache.getInstance().put("allium", flutterEngine)
         filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
         filesChannel!!.setMethodCallHandler { call, result ->
@@ -393,6 +394,26 @@ class MainActivity : FlutterActivity() {
                                         val uri = DocumentsContract.createDocument(contentResolver, parent, mime, parts.last())!!
                                         contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
                                     }
+                                    null
+                                }
+                                "removeLegacyConfig" -> {
+                                    val tree = Uri.parse(args["tree"] as String)
+                                    require(tree.scheme == "content")
+                                    // No caller-provided path. Only the regular root document
+                                    // inspected by the Dart legacy-schema validator may be removed.
+                                    pass.removeLegacy(query = {
+                                        children(pass, tree, DocumentsContract.getTreeDocumentId(tree))["config.json"]
+                                            ?.takeUnless { it.second == DocumentsContract.Document.MIME_TYPE_DIR }
+                                            ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.first) }
+                                    }, matches = { uri ->
+                                        val current = contentResolver.openInputStream(uri)!!.use {
+                                            pass.checkActive()
+                                            it.readNBytes(32 * 1024 * 1024 + 1)
+                                        }
+                                        LegacyConfig.matches(current, args["digest"] as ByteArray)
+                                    }, delete = { uri ->
+                                        check(DocumentsContract.deleteDocument(contentResolver, uri))
+                                    })
                                     null
                                 }
                                 "delete" -> {

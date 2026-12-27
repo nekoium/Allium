@@ -163,8 +163,12 @@ Future<void> main() async {
     final id = local.deviceId;
     final peer = Peer(
       '127.0.0.1:${server.port}',
-      other.config.key,
+      's' * 32,
+      pin: other.identity.pin,
       id: other.deviceId,
+    );
+    other.config.peers.add(
+      Peer('127.0.0.1:1', peer.key, pin: local.identity.pin),
     );
     local.config.peers.add(peer);
     await local.saveConfig();

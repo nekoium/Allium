@@ -155,6 +155,7 @@ def pair(ids):
         assert codes[0] == codes[1]
         if action == 'allow':
             call('Phone',action,codes[0])
+            call('Mac',action,codes[0])
             for a,b in [('Mac','Phone'),('Phone','Mac')]:
                 until(a,lambda v: not v['pending'] and v['peers']==[ids[b]])
             mark('matching rendered codes, Allow and reciprocal identity')

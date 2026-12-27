@@ -24,6 +24,16 @@ internal class FolderPass(private val ticket: Long) {
         }
     }
 
+    fun <T : Any> removeLegacy(query: () -> T?, matches: (T) -> Boolean, delete: (T) -> Unit) {
+        checkActive()
+        val document = query()
+        checkActive()
+        if (document != null && matches(document)) {
+            checkActive()
+            delete(document)
+        }
+    }
+
     fun checkActive() {
         if (ticket != generation) throw CancellationException("Folder pass ended")
     }

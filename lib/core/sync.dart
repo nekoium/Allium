@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import 'identity.dart';
 import 'model.dart';
 import 'space.dart';
 import 'store.dart';
@@ -50,7 +53,7 @@ class _PeerConnection {
   _PeerConnection(this.peer, this.address);
   final Peer peer;
   final String address;
-  final client = HttpClient()
+  late final client = pinnedClient(peer.pin)
     ..connectionTimeout = const Duration(seconds: 3)
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
@@ -383,6 +386,7 @@ class PeerSync extends ChangeNotifier {
 
   String _reason(Object error) => switch (error) {
     TimeoutException() => 'Timed out',
+    TlsException() => 'Check identity or update both devices',
     SocketException() => 'Unreachable',
     HttpException() => error.message,
     FormatException() => 'Invalid response',
@@ -397,6 +401,7 @@ class PeerSync extends ChangeNotifier {
         .toList();
     _connections.addAll(candidates);
     var remaining = candidates.length;
+    (Object, StackTrace)? authenticationFailure;
     for (final connection in candidates) {
       unawaited(() async {
         try {
@@ -419,8 +424,14 @@ class PeerSync extends ChangeNotifier {
         } catch (error, stack) {
           connection.close();
           _connections.remove(connection);
+          // Preserve the actionable failure even when a stale IP times out last.
+          if (error is TlsException ||
+              (error is HttpException && error.message == 'Key rejected')) {
+            authenticationFailure ??= (error, stack);
+          }
           if (--remaining == 0 && !result.isCompleted) {
-            result.completeError(error, stack);
+            final failure = authenticationFailure ?? (error, stack);
+            result.completeError(failure.$1, failure.$2);
           }
         }
       }());
@@ -444,20 +455,24 @@ class PeerSync extends ChangeNotifier {
 
   Future<void> start({InternetAddress? address, int? port}) async {
     try {
-      _server = await HttpServer.bind(
+      _server = await HttpServer.bindSecure(
         address ?? InternetAddress.anyIPv4,
-        port ?? 9527,
+        port ?? store.config.port,
+        store.identity.context,
       );
     } on SocketException {
       if (port != null) rethrow;
-      _server = await HttpServer.bind(address ?? InternetAddress.anyIPv4, 0);
+      _server = await HttpServer.bindSecure(
+        address ?? InternetAddress.anyIPv4,
+        0,
+        store.identity.context,
+      );
     }
     _server!.listen((request) {
       final payload =
           (request.uri.path.startsWith('/v1/files/') ||
               request.uri.path.startsWith('/v1/images/')) &&
-          request.headers[HttpHeaders.authorizationHeader]?.singleOrNull ==
-              'Bearer ${store.config.key}';
+          _authorized(request);
       if (payload) _servingFiles++;
       unawaited(
         _serve(request).whenComplete(() {
@@ -467,15 +482,19 @@ class PeerSync extends ChangeNotifier {
     });
   }
 
+  bool _authorized(HttpRequest request) {
+    final auth = request.headers[HttpHeaders.authorizationHeader]?.singleOrNull;
+    return store.config.peers.any((peer) => auth == 'Bearer ${peer.key}');
+  }
+
   Future<void> _serve(HttpRequest request) async {
     final large = request.headers.value(_large) == '1';
     final resume = large && request.headers.value(_resume) == '1';
     bool accepts(int size) => large && (resume || size <= _legacyLimit);
     try {
-      if (request.uri.path.startsWith('/v1/pair/') && pairingHandler != null) {
+      if (request.uri.path.startsWith('/v2/pair/') && pairingHandler != null) {
         await pairingHandler!(request);
-      } else if (request.headers.value(HttpHeaders.authorizationHeader) !=
-          'Bearer ${store.config.key}') {
+      } else if (!_authorized(request)) {
         request.response.statusCode = HttpStatus.unauthorized;
       } else if (request.uri.path == '/v1/records' && request.method == 'GET') {
         request.response.headers.contentType = ContentType.json;
@@ -845,6 +864,7 @@ abstract class SyncFolder {
   Future<List<int>?> read(String relativePath);
   Future<void> write(String relativePath, List<int> bytes);
   Future<void> delete(String relativePath);
+  Future<void> removeLegacyConfig(List<int> expected);
   Future<Stream<List<int>>?> readAttachment(String name);
   Future<void> writeAttachment(String name, File source);
   Future<void> pruneAttachments(Set<String> retained);
@@ -882,6 +902,16 @@ class DirectorySyncFolder implements SyncFolder {
   Future<void> delete(String relativePath) async {
     final file = File('${directory.path}/$relativePath');
     if (await file.exists()) await file.delete();
+  }
+
+  @override
+  Future<void> removeLegacyConfig(List<int> expected) async {
+    final file = File('${directory.path}/config.json');
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return;
+    }
+    if (listEquals(await read('config.json'), expected)) await file.delete();
   }
 
   File _attachment(String name) => File('${directory.path}/files/$name');
@@ -933,6 +963,19 @@ Future<void> syncFolder(
   bool Function()? cancelled,
 }) async {
   bool stopped() => cancelled?.call() ?? false;
+  if (stopped()) return;
+  if (folder is DirectorySyncFolder) {
+    await folder.directory.create(recursive: true);
+    final root = await folder.directory.resolveSymbolicLinks();
+    final local = await store.directory.resolveSymbolicLinks();
+    final privatePath = await store.privateFile.resolveSymbolicLinks();
+    if (p.equals(root, local) ||
+        p.isWithin(root, local) ||
+        p.isWithin(local, root) ||
+        p.isWithin(root, privatePath)) {
+      throw const FormatException('Choose a separate sync folder');
+    }
+  }
   final incoming = <CardRecord>[];
   final retained = <String>{};
   for (final name in await folder.list('cards')) {
@@ -977,19 +1020,6 @@ Future<void> syncFolder(
   }
   if (stopped()) return;
   await store.merge(incoming);
-  if (stopped()) return;
-  // Preserve other devices' settings without adopting them on this device.
-  final configBytes = await folder.read('config.json');
-  Map<String, dynamic> config = {};
-  if (configBytes != null) {
-    config = Map<String, dynamic>.from(jsonDecode(utf8.decode(configBytes)));
-  }
-  if (stopped()) return;
-  config[store.deviceId] = store.config.toJson();
-  final ownConfig = File('${store.directory.path}/config.json');
-  await atomicWrite(ownConfig, utf8.encode(jsonEncode(config)));
-  if (stopped()) return;
-  await folder.write('config.json', utf8.encode(jsonEncode(config)));
   for (final card in store.records) {
     if (stopped()) return;
     if (!card.deleted &&
@@ -1014,5 +1044,72 @@ Future<void> syncFolder(
     if (stopped()) return;
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
-  if (!stopped()) await folder.pruneAttachments(retained);
+  if (stopped()) return;
+  await folder.pruneAttachments(retained);
+  if (stopped()) return;
+  // Legacy cleanup must never prevent sending cards and their originals. A
+  // provider failure is surfaced after publication and retried on the next tick.
+  try {
+    final legacy = await folder.read('config.json');
+    if (!stopped() && legacy != null && _legacyConfig(legacy)) {
+      await folder.removeLegacyConfig(legacy);
+    }
+  } catch (error) {
+    if (error is PlatformException && error.code == 'folder_cancelled') rethrow;
+    if (stopped()) return;
+    throw const FormatException(
+      'Content synced. Could not remove old pairing data. Check folder access and retry.',
+    );
+  }
+}
+
+bool _legacyConfig(List<int> bytes) {
+  const fields = {
+    'mode',
+    'notifications',
+    'backgroundSync',
+    'backgroundSyncChosen',
+    'folder',
+    'port',
+    'key',
+    'peers',
+  };
+  const peerFields = {'address', 'addresses', 'key', 'id', 'name'};
+  bool key(dynamic value) =>
+      value is String && pairingKeyPattern.hasMatch(value);
+  try {
+    final data = jsonDecode(utf8.decode(bytes));
+    if (data is! Map<String, dynamic> || data.isEmpty) return false;
+    return data.entries.every((entry) {
+      final old = entry.value;
+      if (!idPattern.hasMatch(entry.key) ||
+          old is! Map<String, dynamic> ||
+          !old.keys.every(fields.contains) ||
+          !key(old['key']) ||
+          !{'lan', 'syncthing'}.contains(old['mode']) ||
+          old['notifications'] is! bool ||
+          old['port'] is! int ||
+          old['port'] < 1 ||
+          old['port'] > 65535 ||
+          (old['folder'] != null && old['folder'] is! String) ||
+          (old.containsKey('backgroundSync') &&
+              old['backgroundSync'] is! bool) ||
+          (old.containsKey('backgroundSyncChosen') &&
+              old['backgroundSyncChosen'] is! bool)) {
+        return false;
+      }
+      final peers = old['peers'];
+      return peers is List &&
+          peers.length <= 64 &&
+          peers.every(
+            (peer) =>
+                peer is Map<String, dynamic> &&
+                peer.keys.every(peerFields.contains) &&
+                peer['address'] is String &&
+                key(peer['key']),
+          );
+    });
+  } on FormatException {
+    return false;
+  }
 }
