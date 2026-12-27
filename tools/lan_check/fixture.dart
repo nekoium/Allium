@@ -16,7 +16,7 @@ const _ip = '127.0.0.1';
 Future<void> until(Future<bool> Function() condition) async {
   final watch = Stopwatch()..start();
   while (!await condition()) {
-    if (watch.elapsed.inSeconds > 120) throw StateError('Fixture timed out');
+    if (watch.elapsed.inSeconds > 360) throw StateError('Fixture timed out');
     await Future<void>.delayed(const Duration(milliseconds: 150));
   }
 }
@@ -34,7 +34,7 @@ class Endpoint {
 
   Future<CardStore> _open({bool initial = false}) async {
     final content = Directory('${root.path}/inbox');
-    if (initial) {
+    if (initial && !await file('legacy').exists()) {
       final id = const Uuid().v4();
       await signal('device', id);
       await atomicWrite(
@@ -113,9 +113,13 @@ class Endpoint {
     }
   }
 
-  Future<void> initial() async {
+  Future<void> initial({
+    Future<PairingService> Function(CardStore)? attach,
+  }) async {
     final store = await _open(initial: true);
-    final pairing = PairingService(store, onError: (e) => throw e);
+    final pairing = attach == null
+        ? PairingService(store, onError: (e) => throw e)
+        : await attach(store);
     final sync = PeerSync(store)..pairingHandler = pairing.handle;
     try {
       await sync.start(address: InternetAddress.loopbackIPv4, port: 0);
@@ -165,6 +169,7 @@ class Endpoint {
       await wait('allow');
       if (pairing.pending != session) throw StateError('Session changed');
       pairing.allow();
+      await signal('approved');
       await exchange;
       await until(() async => store.config.peers.isNotEmpty);
       await _verify(store, sync);
@@ -178,8 +183,9 @@ class Endpoint {
     await signal('closed');
   }
 
-  Future<void> reconnect() async {
+  Future<void> reconnect({Future<void> Function(CardStore)? check}) async {
     final store = await _open();
+    await check?.call(store);
     final peer = store.config.peers.single;
     final sync = PeerSync(store);
     try {

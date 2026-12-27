@@ -19,7 +19,9 @@ const sdk = process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA, 'And
 const cache = path.resolve(process.env.FLUTTER_ROOT, 'bin/cache');
 const dart = path.join(cache, 'dart-sdk/bin/dart.exe');
 const flutter = path.join(cache, 'flutter_tools.snapshot');
-const apk = path.join(stage, 'build/app/outputs/flutter-apk/app-debug.apk');
+const legacy = path.join(root,'v1.apk');
+const apk = path.join(root,'v2.apk');
+const upgrade = path.join(root,'upgrade.apk');
 const env = {...process.env, CI:'true', ANDROID_HOME:sdk, JAVA_TOOL_OPTIONS:'-Djava.awt.headless=true'};
 for (const key of Object.keys(env)) if (key.startsWith('ALLIUM_SIGNING_')) delete env[key];
 const options = {windowsHide:true, env, encoding:'utf8'};
@@ -36,16 +38,35 @@ function build() {
     fs.mkdirSync(path.dirname(target), {recursive:true});
     fs.copyFileSync(file, target);
   }
-  const gradle = path.join(stage, 'android/app/build.gradle.kts');
+  const old = path.join(root,'v1-source');
+  fs.mkdirSync(old);
+  const archive=path.join(root,'v0.2.4.tar');
+  command('git',['archive','--format=tar','--output='+archive,'v0.2.4','lib','android','pubspec.yaml','pubspec.lock','assets']);
+  command(path.join(process.env.SystemRoot,'System32','tar.exe'),['xf','v0.2.4.tar','-C','v1-source'],root);
+  fs.copyFileSync('tools/lan_check/legacy.dart.in',path.join(old,'legacy.dart'));
+  const main=path.join(stage,'android/app/src/main');
+  const manifest=path.join(main,'AndroidManifest.xml');
+  fs.copyFileSync('tools/lan_check/FixtureProvider.kt',path.join(main,'kotlin/dev/nekoium/allium/FixtureProvider.kt'));
+  fs.writeFileSync(manifest,fs.readFileSync(manifest,'utf8').replace('</application>',`<provider android:name="dev.nekoium.allium.FixtureProvider" android:authorities="${pkg}.docs" android:exported="true" android:permission="android.permission.MANAGE_DOCUMENTS" android:grantUriPermissions="true" /></application>`));
+  for (const work of [stage,old]) isolate(work);
+  compile(stage,'tools/lan_check/android.dart',9,apk);
+  compile(stage,'tools/lan_check/android.dart',10,upgrade);
+  compile(old,'legacy.dart',8,legacy);
+}
+function isolate(work) {
+  const gradle = path.join(work, 'android/app/build.gradle.kts');
   const original = fs.readFileSync(gradle, 'utf8');
   const changed = original.replace('applicationId = "dev.nekoium.allium"', `applicationId = "${pkg}"`);
   if (original === changed) throw Error('Cannot isolate application ID');
   fs.writeFileSync(gradle, changed);
-  command(dart, [flutter,'build','apk','--debug','--target-platform=android-x64','-t','tools/lan_check/android.dart'], stage);
+}
+function compile(work,target,version,destination) {
+  command(dart, [flutter,'build','apk','--debug','--target-platform=android-x64','--build-number='+version,'-t',target], work);
+  fs.copyFileSync(path.join(work,'build/app/outputs/flutter-apk/app-debug.apk'),destination);
   const aapt = path.join(sdk, 'build-tools', process.env.ALLIUM_BUILD_TOOLS || '36.0.0','aapt.exe');
-  const info = command(aapt, ['dump','badging',apk]);
-  if (!info.includes(`package: name='${pkg}'`) || !info.includes('application-debuggable')) throw Error('Unexpected APK');
-  console.log('Built isolated debug fixture: ' + apk);
+  const info = command(aapt, ['dump','badging',destination]);
+  if (!info.includes(`package: name='${pkg}'`) || !info.includes(`versionCode='${version}'`) || !info.includes('application-debuggable')) throw Error('Unexpected APK');
+  console.log('Built isolated debug fixture: ' + destination);
 }
 async function check(adb) {
   const shell = (...args) => adb('shell', ...args).toString().trim();
@@ -53,7 +74,7 @@ async function check(adb) {
   const gate = 'no_backup/lan-check';
   const launch = () => shell('am','start','-W','-n',pkg+'/dev.nekoium.allium.MainActivity');
   if (shell('pm','list','packages',pkg).includes('package:'+pkg)) throw Error('Fixture must be a fresh install');
-  adb('install',apk);
+  adb('install',legacy);
   app('mkdir','-p',gate);
   fs.writeFileSync(path.join(root,'driver'),id);
   const log = fs.openSync(path.join(root,'windows.log'),'w');
@@ -61,7 +82,7 @@ async function check(adb) {
     {...options, stdio:['ignore',log,log]});
   fs.closeSync(log);
   async function wait(name, device=false) {
-    const until = Date.now()+150000;
+    const until = Date.now()+380000;
     while(Date.now()<until) {
       if(device) {
         const files = app('ls',gate).split(/\s+/);
@@ -82,17 +103,34 @@ async function check(adb) {
     reverse = port;
     app('sh','-c',`'echo ${endpoint} > ${gate}/endpoint'`);
     launch();
-    const code = await wait('comparison',true);
-    if(!/^[a-f0-9]{64}$/.test(code) || code!==await wait('comparison')) throw Error('Comparison mismatch');
-    for (const name of ['allow','both']) {
-      if (name==='both') {await wait('received',true); await wait('received');}
-      app('touch',gate+'/'+name);
-      fs.writeFileSync(path.join(host,name),'ok');
-    }
-    await wait('closed',true); await wait('listening');
+    if(await wait('legacy',true)!=='v1-refused') throw Error('Legacy connection was not rejected');
+    console.log('PASS: v0.2.4 plaintext client refused, legacy content and settings seeded');
     shell('am','force-stop',pkg);
     adb('install','-r',apk);
     launch();
+    await wait('migrated',true);
+    console.log('PASS: upgrade preserved legacy content, Keystore rejected tampering, SAF cleanup + rewrite + unrelated document');
+    const code = await wait('comparison',true);
+    if(!/^[a-f0-9]{64}$/.test(code) || code!==await wait('comparison')) throw Error('Comparison mismatch');
+    async function capture(name) {
+      await delay(1000);
+      if(!shell('dumpsys','window').split('\n').some(line=>line.includes('mCurrentFocus') && line.includes(pkg))) throw Error('Fixture window not focused');
+      fs.writeFileSync(path.join(root,name+'.png'),adb('exec-out','screencap','-p'));
+    }
+    await capture('confirmation');
+    app('touch',gate+'/allow');
+    await wait('approved',true);
+    await capture('waiting');
+    fs.writeFileSync(path.join(host,'allow'),'ok');
+    await wait('received',true); await wait('received');
+    console.log('PASS: matching code digests and bidirectional text, image and large file hashes');
+    app('touch',gate+'/both');
+    fs.writeFileSync(path.join(host,'both'),'ok');
+    await wait('closed',true); await wait('listening');
+    shell('am','force-stop',pkg);
+    adb('install','-r',upgrade);
+    launch();
+    await wait('reopened',true);
     await wait('removed'); await wait('done',true);
     fs.writeFileSync(path.join(host,'finish'),'ok');
     await wait('done');

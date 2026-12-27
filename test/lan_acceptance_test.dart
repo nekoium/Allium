@@ -3,26 +3,15 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tools/lan_check/fixture.dart';
+import '../tools/lan_check/windows.dart';
 
 void main() {
+  const external = String.fromEnvironment('ALLIUM_LAN_RUN');
+  if (external.isNotEmpty) return windowsCheck(external);
   test('LAN acceptance: compare both codes, transfer both ways, upgrade and revoke', () async {
-    const external = String.fromEnvironment('ALLIUM_LAN_RUN');
-    if (external.isNotEmpty && !RegExp(r'^[a-f0-9]{16}$').hasMatch(external)) {
-      throw ArgumentError('Invalid fixture ID');
-    }
     final tmp = await Directory('.tmp').create(recursive: true);
-    final root = external.isEmpty
-        ? await tmp.createTemp('lan-')
-        : Directory('.tmp/lan-$external');
+    final root = await tmp.createTemp('lan-');
     final host = Endpoint(Directory('${root.path}/host'), phone: false);
-    if (external.isNotEmpty) {
-      if (!Platform.isWindows || !await File('${root.path}/driver').exists()) {
-        throw StateError('Use the isolated Windows driver');
-      }
-      await host.initial();
-      await host.reconnect();
-      return;
-    }
     addTearDown(() => root.delete(recursive: true));
     // Exercise the same gate sequence on host CI without claiming device coverage.
     final phone = Endpoint(Directory('${root.path}/phone'), phone: true);
@@ -54,5 +43,5 @@ void main() {
     await reopen;
     expect(await host.file('done').exists(), isTrue);
     expect(await phone.file('done').exists(), isTrue);
-  }, timeout: const Timeout(Duration(minutes: 6)));
+  }, timeout: const Timeout(Duration(minutes: 18)));
 }

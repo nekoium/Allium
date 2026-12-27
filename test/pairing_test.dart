@@ -665,6 +665,16 @@ void main() {
       () => Peer('http://127.0.0.1:1234', 'k' * 32, pin: 'a' * 64),
       throwsFormatException,
     );
+    final old = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => old.close(force: true));
+    final request = await old.getUrl(
+      Uri.parse('http://127.0.0.1:${servers.first.port}/v1/records'),
+    );
+    await expectLater(
+      request.close().timeout(const Duration(seconds: 5)),
+      throwsA(isA<IOException>()),
+    );
+    expect(a.store.config.peers, isEmpty);
     final legacy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(legacy.close);
     final first = Completer<List<int>>();

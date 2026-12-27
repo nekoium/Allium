@@ -1,0 +1,39 @@
+// Compiled only against the archived v0.2.4 source, with a synthetic peer.
+import 'dart:convert';
+import 'dart:io';
+import 'package:allium/controller.dart';
+import 'package:allium/core/model.dart';
+import 'package:allium/core/store.dart';
+import 'package:allium/core/sync.dart';
+import 'package:allium/platform.dart';
+import 'package:allium/ui/app.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final support = await getApplicationSupportDirectory();
+  if (!kDebugMode || !Platform.isAndroid || !support.path.endsWith('/dev.nekoium.allium.lancheck/files')) {
+    throw StateError('Refusing non-fixture package');
+  }
+  final root = Directory('${support.parent.path}/no_backup/lan-check');
+  final endpoint = (await File('${root.path}/endpoint').readAsString()).trim().split(' ');
+  final id = const Uuid().v4();
+  await File('${root.path}/device').writeAsString(id);
+  final store = CardStore(Directory('${root.path}/inbox'),id);
+  await store.open();
+  store.config.notifications = false;
+  store.config.peers.add(Peer('127.0.0.1:${int.parse(endpoint.first)}','l'*32));
+  await store.saveConfig();
+  await store.addText('Legacy note');
+  await store.addAttachment(await File('${root.path}/legacy.txt').writeAsString('Legacy payload'));
+  await syncFolder(store,DirectorySyncFolder(Directory('${support.path}/fixture-docs')));
+  runApp(AlliumApp(controller:AppController(store,PlatformServices(store))));
+  final sync = PeerSync(store);
+  await sync.sync();
+  if(sync.errors.isEmpty || store.cards.length!=2) throw StateError('Plaintext accepted');
+  await sync.close();
+  await atomicWrite(File('${root.path}/legacy'),utf8.encode('v1-refused'));
+}
