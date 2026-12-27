@@ -325,14 +325,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.0"
-  mobile_scanner:
-    dependency: "direct main"
-    description:
-      name: mobile_scanner
-      sha256: "175c62fc813c2bd762757359a2088f8cbdb72020cf85d4cd27fc4d3fe59be058"
-      url: "https://pub.dev"
-    source: hosted
-    version: "7.5.0"
   objective_c:
     dependency: transitive
     description:
@@ -461,6 +453,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.3"
+  qr_code_scanner_plus:
+    dependency: "direct main"
+    description:
+      name: qr_code_scanner_plus
+      sha256: f5565688d37aac4af50eb8374b3fb3f0866987b982f33bf05fcfe742af849312
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.5.0"
   record_use:
     dependency: transitive
     description:
