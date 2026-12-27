@@ -22,7 +22,8 @@ dependencies:
   flutter_svg: ^2.5.1
   pasteboard: ^0.4.0
   qr: ^3.0.2
-  qr_code_scanner_plus: 2.5.0
+  qr_code_scanner_plus:
+    path: third_party/qr_code_scanner_plus
 
 dev_dependencies:
   flutter_test:
