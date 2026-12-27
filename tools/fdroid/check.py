@@ -13,6 +13,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 APP = 'dev.nekoium.allium'
+REPORT = 'tools/android_verify/evidence/comparisons.json.gz'
 
 
 def git(*args):
@@ -39,13 +40,16 @@ def check_recipe():
     flutter = re.search(r"^FLUTTER = '([0-9a-f]{40})'$", entry, re.M)[1]
     if recipe['srclibs'] != ['flutter@' + flutter] or recipe['output'] != 'out/a/unsigned.apk':
         raise ValueError('Verification input or output mismatch')
+    if (recipe.get('rm') != [REPORT]
+            or f"echo '{REPORT} export-ignore' >> .git/info/attributes" not in recipe['prebuild']):
+        raise ValueError('Review source preparation for the verification report')
     if not recipe.get('disable'):
         raise ValueError('This review recipe must stay disabled')
     print(f'{revision} {version}+{code} (disabled)', flush=True)
     return recipe
 
 
-def linux_build(recipe, work):
+def prepared_checkout(recipe, work):
     if sys.platform != 'linux' or os.getuid() == 0:
         raise SystemExit('Use an unprivileged Linux user')
     work.mkdir(mode=0o700)
@@ -54,6 +58,39 @@ def linux_build(recipe, work):
     git('-C', str(source), 'checkout', '--quiet', '--detach', recipe['commit'])
     if git('-C', str(source), 'status', '--porcelain'):
         raise ValueError('Expected clean checkout')
+    # Mirror the recipe in the disposable clone only. The verifier archives
+    # HEAD, so removing the report from just the working tree is insufficient.
+    (source / REPORT).unlink()
+    with (source / '.git/info/attributes').open('a', encoding='utf-8') as attrs:
+        attrs.write(f'\n{REPORT} export-ignore\n')
+    return source
+
+
+def linux_scan(recipe, work):
+    from fdroidserver import common, scanner
+
+    source = prepared_checkout(recipe, work)
+    archive = work / 'source.zip'
+    git('-C', str(source), '-c', 'core.autocrlf=true', 'archive', '--format=zip', '-o', str(archive), 'HEAD')
+    export = work / 'export'
+    with zipfile.ZipFile(archive) as bundle:
+        if REPORT in bundle.namelist():
+            raise ValueError('Historical archive still present in build export')
+        bundle.extractall(export)
+    common.read_config()
+    common.options = argparse.Namespace(verbose=True, json=True)
+    failures = 0
+    for tree in (source, export):
+        messages = scanner.MessageStore()
+        count = scanner.scan_source(str(tree), json_per_build=messages)
+        print(tree.name, count, 'fatal scanner findings;', messages)
+        failures += count
+    if failures:
+        raise SystemExit('Review source scanner findings')
+
+
+def linux_build(recipe, work):
+    source = prepared_checkout(recipe, work)
     required = ['JAVA_HOME', 'ANDROID_HOME', 'FLUTTER_ROOT', 'GRADLE', 'PUB_CACHE', 'GRADLE_USER_HOME']
     missing = [k for k in required if not os.getenv(k) or not Path(os.environ[k]).is_absolute()
                or not Path(os.environ[k]).exists()]
@@ -112,8 +149,12 @@ def check_output(recipe, apk, badging):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--linux-build', type=Path, metavar='NEW_DIRECTORY')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--linux-scan', type=Path, metavar='NEW_DIRECTORY')
+    mode.add_argument('--linux-build', type=Path, metavar='NEW_DIRECTORY')
     args = parser.parse_args()
     recipe = check_recipe()
-    if args.linux_build:
+    if args.linux_scan:
+        linux_scan(recipe, args.linux_scan.resolve())
+    elif args.linux_build:
         linux_build(recipe, args.linux_build.resolve())

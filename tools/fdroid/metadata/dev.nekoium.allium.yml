@@ -23,7 +23,11 @@ Builds:
     output: out/a/unsigned.apk
     srclibs:
       - flutter@ae9b586f34a8443573f82ef57c3bf914a908cbf7
+    rm:
+      - tools/android_verify/evidence/comparisons.json.gz
     prebuild:
+      - echo 'tools/android_verify/evidence/comparisons.json.gz export-ignore' >>
+        .git/info/attributes
       - export CI=true FLUTTER_SUPPRESS_ANALYTICS=true
       - $$flutter$$/bin/flutter precache --android
       - $$flutter$$/bin/flutter pub get --enforce-lockfile

@@ -43,7 +43,7 @@ class OutputTests(unittest.TestCase):
         placeholder = next(row for row in sample if row.endswith(' -'))
         self.deps.write_bytes(f'{sample[0]}\r\n{placeholder}\r\n'.encode())
         self.check()
-        self.deps.write_bytes(AGP_SAMPLE.read_bytes())
+        self.deps.write_text('com.google.android.gms:play-services-base:18.5.0 -\n')
         with self.assertRaisesRegex(SystemExit, 'play-services-base'):
             self.check()
 
