@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
 import 'import_background_test.dart' show bmp;
+import 'lan_fixture.dart';
 
 // A real 24-bit, row-aligned image, not a padded signature.
 Uint8List largeBmp({int width = 3072, int height = 2304}) {
@@ -50,7 +51,11 @@ void main() {
     receive = PeerSync(receiver);
     await receive.start(address: InternetAddress.loopbackIPv4, port: 0);
     sender.config.peers.add(
-      Peer('127.0.0.1:${receive.port}', receiver.config.key),
+      Peer(
+        '127.0.0.1:${receive.port}',
+        receiver.grant,
+        pin: receiver.identity.pin,
+      ),
     );
     prompts = [];
     approve = false;

@@ -56,7 +56,7 @@ for i in {1..20}; do
   kill -0 "$client"
   sleep 1
 done
-endpoint=$(awk '/^ALLIUM_FIXTURE / {print $2, $3}' "$out/mac-smoke.log")
+endpoint=$(awk '/^ALLIUM_FIXTURE / {print $2, $3, $4}' "$out/mac-smoke.log")
 [[ -n $endpoint ]]
 container=$(xcrun simctl get_app_container "$udid" dev.nekoium.allium data)
 [[ -d "$container/tmp" ]]

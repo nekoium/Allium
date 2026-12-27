@@ -189,7 +189,9 @@ void main() {
   );
 
   test('setup never stores a background session', () async {
-    store.config.peers.add(Peer('http://127.0.0.1:9527', 'a' * 32));
+    store.config.peers.add(
+      Peer('https://127.0.0.1:9527', 'a' * 32, pin: 'a' * 64),
+    );
     await store.saveConfig();
     for (final config in [
       store.config,

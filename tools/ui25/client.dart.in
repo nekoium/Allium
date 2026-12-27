@@ -81,7 +81,7 @@ Future<void> main() async {
     final store = CardStore(Directory("${root.path}/Allium"),const Uuid().v4());
     await store.open();
     final app = Sample(store,PlatformServices(store));
-    store.config.peers.add(Peer("192.0.2.18:4862","k"*32,name:"Pixel 9"));
+    store.config.peers.add(Peer("192.0.2.18:4862","k"*32,pin:"a"*64,name:"Pixel 9"));
     if (!android) {
       try {
         await native.invokeMethod("registerHotkey");

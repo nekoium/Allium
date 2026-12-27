@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import 'identity.dart';
 import 'model.dart';
 import 'store.dart';
 import 'sync.dart';
@@ -36,9 +37,15 @@ List<String> localIpv4Addresses(
 }
 
 class DeviceInfo {
-  DeviceInfo(this.id, this.name, List<String> ips, this.port)
-    : ips = List.unmodifiable(orderedIps(ips)) {
-    if (!idPattern.hasMatch(id) ||
+  DeviceInfo(
+    this.id,
+    this.name,
+    List<String> ips,
+    this.port, {
+    required this.pin,
+  }) : ips = List.unmodifiable(orderedIps(ips)) {
+    if (!pinPattern.hasMatch(pin) ||
+        !idPattern.hasMatch(id) ||
         name.trim().isEmpty ||
         name.length > 80 ||
         name.runes.any((c) => c < 32 || c == 127) ||
@@ -57,19 +64,21 @@ class DeviceInfo {
       throw const FormatException('Invalid device');
     }
   }
-  final String id, name;
+  final String id, name, pin;
   final List<String> ips;
   final int port;
   String get displayAddresses => ips.join(' · ');
-  List<String> get addresses => ips.map((ip) => 'http://$ip:$port').toList();
+  List<String> get addresses => ips.map((ip) => 'https://$ip:$port').toList();
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
+    'pin': pin,
     'ips': ips,
     'port': port,
   };
   factory DeviceInfo.fromJson(dynamic value) {
     if (value is! Map ||
+        value['pin'] is! String ||
         value['id'] is! String ||
         value['name'] is! String ||
         value['ips'] is! List ||
@@ -82,15 +91,19 @@ class DeviceInfo {
       value['name'],
       List<String>.from(value['ips']),
       value['port'],
+      pin: value['pin'],
     );
   }
-  Peer toPeer(String key) =>
-      Peer(addresses.first, key, id: id, name: name, addresses: addresses);
-  String qr(String key) {
-    if (!pairingKeyPattern.hasMatch(key)) {
-      throw const FormatException('Invalid key');
-    }
-    return 'allium://pair?v=1&data=${base64Url.encode(utf8.encode(jsonEncode({'device': toJson(), 'key': key})))}';
+  Peer toPeer(String key) => Peer(
+    addresses.first,
+    key,
+    pin: pin,
+    id: id,
+    name: name,
+    addresses: addresses,
+  );
+  String qr() {
+    return 'allium://pair?v=2&data=${base64Url.encode(utf8.encode(jsonEncode({'device': toJson()})))}';
   }
 }
 
@@ -104,19 +117,15 @@ class DeviceInfo {
       uri.userInfo.isNotEmpty ||
       uri.hasPort ||
       uri.hasFragment ||
-      uri.queryParameters['v'] != '1') {
-    throw const FormatException('Invalid Allium QR');
+      uri.queryParameters['v'] != '2') {
+    throw const FormatException('Update Allium on both devices and scan again');
   }
   try {
     final data = jsonDecode(
       utf8.decode(base64Url.decode(uri.queryParameters['data'] ?? '')),
     );
     final device = DeviceInfo.fromJson(data['device']);
-    final key = data['key'];
-    if (key is! String || !pairingKeyPattern.hasMatch(key)) {
-      throw const FormatException('Invalid key');
-    }
-    return (device, key);
+    return (device, device.pin);
   } on FormatException {
     rethrow;
   } catch (_) {
@@ -133,11 +142,9 @@ String verificationCode(
   final bytes = sha256
       .convert(utf8.encode(jsonEncode([token, nonce, initiator, receiver])))
       .bytes;
-  final number =
-      ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) %
-      1000000;
-  final code = number.toString().padLeft(6, '0');
-  return '${code.substring(0, 3)} ${code.substring(3)}';
+  final hex = Digest(bytes).toString().substring(0, 24).toUpperCase();
+  final groups = [for (var i = 0; i < 24; i += 4) hex.substring(i, i + 4)];
+  return '${groups.take(3).join(' ')}\n${groups.skip(3).join(' ')}';
 }
 
 class PairingSession {
@@ -147,7 +154,9 @@ class PairingSession {
     this.nonce,
     this.incoming,
     this.expires,
+    this.localPin,
   );
+  final String localPin;
   final DeviceInfo peer;
   final String token, nonce;
   final bool incoming;
@@ -156,8 +165,8 @@ class PairingSession {
   String code(String selfId) => verificationCode(
     token,
     nonce,
-    incoming ? peer.id : selfId,
-    incoming ? selfId : peer.id,
+    incoming ? '${peer.id}:${peer.pin}' : '$selfId:$localPin',
+    incoming ? '$selfId:$localPin' : '${peer.id}:${peer.pin}',
   );
 }
 
@@ -181,6 +190,10 @@ class PairingService extends ChangeNotifier {
   final List<RawDatagramSocket> _sockets = [];
   Timer? _timer, _maintenance;
   bool running = false;
+  DateTime? _legacy;
+  bool get incompatibleNearby =>
+      _legacy != null &&
+      clock().difference(_legacy!) < const Duration(seconds: 12);
   PairingSession? _session;
   bool discovering = false, _connecting = false, _closed = false;
   int _attempt = 0, _discoveryGeneration = 0, _beats = 0;
@@ -204,12 +217,16 @@ class PairingService extends ChangeNotifier {
         peer.id == device.id || peer.addresses.any(device.addresses.contains),
   );
 
+  int get boundDiscoveryPort => _sockets.first.port;
+  InternetAddress? _interface;
+
   Future<void> start(
     int port,
     String name, {
     InternetAddress? discoveryAddress,
   }) async {
     if (_closed) return;
+    _interface = discoveryAddress;
     _port = port;
     _name = name;
     if (running) {
@@ -223,7 +240,7 @@ class PairingService extends ChangeNotifier {
       if (!running || _closed || generation != _discoveryGeneration) return;
       final receiver = await RawDatagramSocket.bind(
         discoveryAddress ?? InternetAddress.anyIPv4,
-        discoveryPort,
+        discoveryAddress?.isLoopback == true ? 0 : discoveryPort,
         reuseAddress: true,
       );
       if (!running || _closed || generation != _discoveryGeneration) {
@@ -268,6 +285,16 @@ class PairingService extends ChangeNotifier {
   Future<void> _updateSelf() async {
     final generation = _discoveryGeneration;
     final name = _name!, port = _port!;
+    if (_interface?.isLoopback == true) {
+      self = DeviceInfo(
+        store.deviceId,
+        name,
+        [_interface!.address],
+        port,
+        pin: store.identity.pin,
+      );
+      return;
+    }
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
     );
@@ -275,7 +302,9 @@ class PairingService extends ChangeNotifier {
       interfaces.map((i) => (name: i.name, addresses: i.addresses)),
     );
     if (_closed || generation != _discoveryGeneration) return;
-    self = ips.isEmpty ? null : DeviceInfo(store.deviceId, name, ips, port);
+    self = ips.isEmpty
+        ? null
+        : DeviceInfo(store.deviceId, name, ips, port, pin: store.identity.pin);
     notifyListeners();
   }
 
@@ -376,9 +405,18 @@ class PairingService extends ChangeNotifier {
   }
 
   DeviceInfo? acceptAnnouncement(dynamic data) {
+    if (running &&
+        discovering &&
+        data is Map &&
+        data['allium'] == 1 &&
+        data['device'] is Map) {
+      _legacy = clock();
+      notifyListeners();
+      return null;
+    }
     if (!running ||
         data is! Map ||
-        data['allium'] != 1 ||
+        data['allium'] != 2 ||
         !['hello', 'reply'].contains(data['type'])) {
       return null;
     }
@@ -426,6 +464,7 @@ class PairingService extends ChangeNotifier {
           Peer(
             added.first,
             peer.key,
+            pin: peer.pin,
             id: peer.id,
             name: peer.name,
             addresses: added,
@@ -450,6 +489,7 @@ class PairingService extends ChangeNotifier {
         store.config.peers[index] = Peer(
           addresses.first,
           peer.key,
+          pin: peer.pin,
           id: peer.id,
           name: peer.name,
           addresses: addresses,
@@ -472,7 +512,7 @@ class PairingService extends ChangeNotifier {
   }
 
   List<int> _announcement(String type) => utf8.encode(
-    jsonEncode({'allium': 1, 'type': type, 'device': self!.toJson()}),
+    jsonEncode({'allium': 2, 'type': type, 'device': self!.toJson()}),
   );
   void _announce() {
     if (self == null) return;
@@ -524,17 +564,7 @@ class PairingService extends ChangeNotifier {
     );
     final route = request.uri.path;
     Map<String, dynamic> result;
-    if (route == '/v1/pair/qr') {
-      _ready();
-      if (request.headers.value(HttpHeaders.authorizationHeader) !=
-          'Bearer ${store.config.key}') {
-        request.response.statusCode = HttpStatus.unauthorized;
-        return;
-      }
-      final peer = DeviceInfo.fromJson(data['device']);
-      await _save(peer, data['key']);
-      result = {'device': self!.toJson(), 'key': store.config.key};
-    } else if (route == '/v1/pair/request') {
+    if (route == '/v2/pair/request') {
       _ready();
       _expireSession();
       if (busy) {
@@ -545,6 +575,10 @@ class PairingService extends ChangeNotifier {
       if (peer.id == store.deviceId) {
         throw const FormatException('This is your device');
       }
+      if (isPaired(peer)) {
+        request.response.statusCode = HttpStatus.preconditionFailed;
+        return;
+      }
       final token = _token(data['token']);
       _session = PairingSession(
         peer,
@@ -552,6 +586,7 @@ class PairingService extends ChangeNotifier {
         _secret(),
         true,
         clock().add(pairingLifetime),
+        store.identity.pin,
       );
       result = {'device': self!.toJson(), 'nonce': _session!.nonce};
       notifyListeners();
@@ -559,6 +594,7 @@ class PairingService extends ChangeNotifier {
       final session = _session;
       final token = _token(data['token']), nonce = _token(data['nonce']);
       if (session == null ||
+          session.complete ||
           !session.incoming ||
           session.token != token ||
           session.nonce != nonce ||
@@ -566,17 +602,15 @@ class PairingService extends ChangeNotifier {
         request.response.statusCode = HttpStatus.notFound;
         return;
       }
-      if (route == '/v1/pair/status') {
-        result = {
-          'state': session.allowed ? 'allowed' : 'pending',
-          if (session.allowed) 'key': store.config.key,
-        };
-      } else if (route == '/v1/pair/complete' && session.allowed) {
-        await _save(session.peer, data['key']);
+      if (route == '/v2/pair/status') {
+        result = {'state': session.allowed ? 'allowed' : 'pending'};
+      } else if (route == '/v2/pair/complete' && session.allowed) {
         session.complete = true;
-        result = {'device': self!.toJson(), 'key': store.config.key};
+        final key = _secret();
+        await _save(session.peer, key);
+        result = {'key': key};
         notifyListeners();
-      } else if (route == '/v1/pair/cancel') {
+      } else if (route == '/v2/pair/cancel') {
         _session = null;
         result = {};
         notifyListeners();
@@ -601,12 +635,19 @@ class PairingService extends ChangeNotifier {
     if (existing < 0 && peers.length >= 64) {
       throw const FormatException('Too many peers');
     }
-    if (existing < 0) {
-      peers.add(peer);
-    } else {
-      peers[existing] = peer;
+    if (existing >= 0) {
+      throw const FormatException('Remove the old device before pairing again');
     }
-    await store.saveConfig();
+    final needsPairing = store.config.needsPairing;
+    peers.add(peer);
+    store.config.needsPairing = false;
+    try {
+      await store.saveConfig();
+    } catch (_) {
+      peers.remove(peer);
+      store.config.needsPairing = needsPairing;
+      rethrow;
+    }
     _nearby.remove(device.id);
     notifyListeners();
   }
@@ -614,22 +655,18 @@ class PairingService extends ChangeNotifier {
   Future<Map<String, dynamic>> _post(
     DeviceInfo device,
     String route,
-    Map<String, dynamic> body, {
-    String? key,
-  }) async {
+    Map<String, dynamic> body,
+  ) async {
     Object? lastError;
     for (final address in device.addresses) {
-      final client = HttpClient()
+      final client = pinnedClient(device.pin)
         ..connectionTimeout = const Duration(seconds: 2);
       try {
         final request = await client
-            .postUrl(Uri.parse('$address/v1/pair/$route'))
+            .postUrl(Uri.parse('$address/v2/pair/$route'))
             .timeout(const Duration(seconds: 3));
         request.followRedirects = false;
         request.headers.contentType = ContentType.json;
-        if (key != null) {
-          request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-        }
         request.write(jsonEncode(body));
         final response = await request.close().timeout(
           const Duration(seconds: 5),
@@ -637,7 +674,9 @@ class PairingService extends ChangeNotifier {
         final bytes = await readLimited(response, 16384);
         if (response.statusCode != HttpStatus.ok) {
           throw FormatException(
-            response.statusCode == 409
+            response.statusCode == 412
+                ? 'Remove the old device before pairing again'
+                : response.statusCode == 409
                 ? 'Device is busy'
                 : 'Pairing ended (${response.statusCode})',
           );
@@ -651,12 +690,20 @@ class PairingService extends ChangeNotifier {
         client.close(force: true);
       }
     }
+    if (lastError is TlsException) {
+      throw const FormatException(
+        'Check device identity and update Allium on both devices',
+      );
+    }
     throw HttpException('Device unreachable: ${lastError.runtimeType}');
   }
 
   Future<void> pair(DeviceInfo device) async {
     _ready();
     if (busy || device.id == store.deviceId) return;
+    if (isPaired(device)) {
+      throw const FormatException('Remove the old device before pairing again');
+    }
     final attempt = ++_attempt;
     _connecting = true;
     notifyListeners();
@@ -668,7 +715,7 @@ class PairingService extends ChangeNotifier {
         'token': token,
       });
       final remote = DeviceInfo.fromJson(response['device']);
-      if (remote.id != device.id) {
+      if (remote.id != device.id || remote.pin != device.pin) {
         throw const FormatException('Device identity changed');
       }
       session = PairingSession(
@@ -677,6 +724,7 @@ class PairingService extends ChangeNotifier {
         _token(response['nonce']),
         false,
         clock().add(pairingLifetime),
+        store.identity.pin,
       );
       if (_attempt != attempt || _closed) {
         await _post(remote, 'cancel', {'token': token, 'nonce': session.nonce});
@@ -689,19 +737,10 @@ class PairingService extends ChangeNotifier {
       while (_session == session && clock().isBefore(session.expires)) {
         final status = await _post(remote, 'status', credentials);
         if (_session != session) return;
-        if (status['state'] == 'allowed') {
-          if (status['key'] is! String ||
-              !pairingKeyPattern.hasMatch(status['key'])) {
-            throw const FormatException('Invalid peer key');
-          }
-          final done = await _post(remote, 'complete', {
-            ...credentials,
-            'key': store.config.key,
-          });
-          if (done['key'] != status['key']) {
-            throw const FormatException('Device key changed');
-          }
-          await _save(remote, done['key']);
+        if (session.allowed && status['state'] == 'allowed') {
+          final done = await _post(remote, 'complete', credentials);
+          if (_session != session) return;
+          await _save(remote, _token(done['key']));
           return;
         }
         await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -720,9 +759,7 @@ class PairingService extends ChangeNotifier {
 
   void allow() {
     final session = pending;
-    if (session == null ||
-        !session.incoming ||
-        !clock().isBefore(session.expires)) {
+    if (session == null || !clock().isBefore(session.expires)) {
       return;
     }
     session.allowed = true;
@@ -751,26 +788,11 @@ class PairingService extends ChangeNotifier {
   Future<void> connectQr(String value) async {
     _ready();
     if (busy) throw const FormatException('Pairing in progress');
-    final (device, key) = decodePairingQr(value);
+    final (device, _) = decodePairingQr(value);
     if (device.id == store.deviceId) {
       throw const FormatException('This is your device');
     }
-    _connecting = true;
-    notifyListeners();
-    try {
-      final response = await _post(device, 'qr', {
-        'device': self!.toJson(),
-        'key': store.config.key,
-      }, key: key);
-      final remote = DeviceInfo.fromJson(response['device']);
-      if (remote.id != device.id || response['key'] != key) {
-        throw const FormatException('Device identity changed');
-      }
-      await _save(remote, key);
-    } finally {
-      _connecting = false;
-      if (!_closed) notifyListeners();
-    }
+    await pair(device);
   }
 
   Future<void> close() async {

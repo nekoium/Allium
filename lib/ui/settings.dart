@@ -376,9 +376,7 @@ class _SettingsPageState extends State<SettingsPage>
                     child: Semantics(
                       label: 'Pair ${self.name}',
                       image: true,
-                      child: CustomPaint(
-                        painter: PairingQrPainter(self.qr(config.key)),
-                      ),
+                      child: CustomPaint(painter: PairingQrPainter(self.qr())),
                     ),
                   ),
                 ),
@@ -429,7 +427,9 @@ class _SettingsPageState extends State<SettingsPage>
             ]),
           const SizedBox(height: 12),
           _label('Nearby'),
-          if (nearby.isEmpty)
+          if (pairing.incompatibleNearby)
+            const Text('Update Allium on the older device to pair securely.')
+          else if (nearby.isEmpty)
             const Padding(
               padding: EdgeInsets.fromLTRB(4, 6, 4, 12),
               child: Text(
@@ -459,7 +459,11 @@ class _SettingsPageState extends State<SettingsPage>
                   )
                 : null,
           ),
-          if (config.peers.isEmpty)
+          if (config.needsPairing)
+            const Text(
+              'Update Allium on both devices, then pair again for encrypted sync.',
+            )
+          else if (config.peers.isEmpty)
             const Padding(
               padding: EdgeInsets.fromLTRB(4, 6, 4, 12),
               child: Text(
@@ -476,10 +480,7 @@ class _SettingsPageState extends State<SettingsPage>
               IconButton(
                 tooltip: 'Remove ${peer.displayName}',
                 icon: const Icon(Icons.close, size: 20),
-                onPressed: () {
-                  config.peers.remove(peer);
-                  unawaited(app.run(app.store.saveConfig));
-                },
+                onPressed: () => app.run(() => app.forgetPeer(peer)),
               ),
               status: app.peerStatus(peer),
             ),
@@ -595,7 +596,13 @@ class _PeerStatusIndicatorState extends State<PeerStatusIndicator> {
             ),
           ),
         ),
-        if (upgrade)
+        if (status.reason == 'Check identity or update both devices' ||
+            status.reason == 'Key rejected')
+          const Text(
+            'Check both devices and update Allium. If the identity changed, remove the old pair on both devices before pairing again.',
+            style: TextStyle(fontSize: 13, color: secondary),
+          )
+        else if (upgrade)
           Text(
             'Update Allium on ${widget.name} to receive large files.',
             style: const TextStyle(fontSize: 13, color: secondary),

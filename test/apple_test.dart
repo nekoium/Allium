@@ -10,6 +10,8 @@ import 'package:allium/platform.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'lan_fixture.dart';
+
 class _Loopback extends HttpOverrides {}
 
 class _Apple extends PlatformServices {
@@ -61,18 +63,19 @@ void main() {
       await server.start(address: InternetAddress.loopbackIPv4, port: 0);
       final peer = Peer(
         '127.0.0.1:${server.port}',
-        remote.config.key,
+        remote.grant,
+        pin: remote.identity.pin,
         id: remote.deviceId,
       );
       final identity = store.deviceId;
-      final key = store.config.key;
+      final key = store.identity.pin;
       store.config.peers.add(peer);
       await store.saveConfig();
       await store.addText('From Apple');
       await store.close();
       store = await openInbox(root);
       expect(store.deviceId, identity);
-      expect(store.config.key, key);
+      expect(store.identity.pin, key);
       expect(store.config.peers.single.toJson(), peer.toJson());
       final client = PeerSync(store);
       try {
@@ -135,7 +138,7 @@ void main() {
   );
 
   test(
-    'resume triggers scoped folder sync and releases access on error',
+    'resume triggers scoped folder sync and ignores unknown configuration',
     () async {
       final phone = _Apple(store);
       store.config.mode = 'syncthing';
@@ -157,12 +160,10 @@ void main() {
       );
       expect(calls.last.method, 'endFolder');
       final config = File('${root.path}/folder/config.json');
-      expect(await config.readAsString(), isNot(contains(root.path)));
+      expect(await config.exists(), isFalse);
       await config.writeAsString('invalid');
-      await expectLater(
-        phone.syncSelectedFolder('Selected'),
-        throwsFormatException,
-      );
+      await phone.syncSelectedFolder('Selected');
+      expect(await config.readAsString(), 'invalid');
       expect(calls.last.method, 'endFolder');
       await app.close();
       store = await openInbox(root);

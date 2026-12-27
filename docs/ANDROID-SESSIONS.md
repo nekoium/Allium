@@ -15,6 +15,8 @@ This replaces unattended listening. Open Allium to catch up while items are stil
 
 Use a disposable Android device and a test peer. With the peer offline, open Settings, tap Start, go Home, expand the silent Allium notification and tap Stop. Reopen Settings: Start is available again. Repeat using Stop in Settings. Start a large transfer, tap Start and return Home. Demonstrate the independent card and silent sync notifications. Stop the session, then reopen and explicitly start again to finish the pending file. Show the sync notification disappearing on completion. Do not use real cards or credentials.
 
+**Historical pre-TLS reproduction (#64 only):** the commands below and the `--cap` script seed an HTTP peer in plaintext settings. They do not configure a v2 peer and must not be used on the current app. For secure upgrades and transfers use the [isolated LAN driver](security/README.md#windows--android-acceptance-driver); it does not re-test notification or service timeouts.
+
 The automated version uses Node, ADB and a debug build. **It clears Allium data on a disposable AVD named `Allium47` or `Allium47Batch` only.** Use a fresh English Pixel 6 AVD with no accounts, no other test running on it, and a free host loopback port 19477. Start with `-no-window -no-audio -no-snapshot -port 5576`. Substitute its exact serial below. The fixture serves a synthetic 24 MiB file on loopback via `adb reverse`; it seeds a configured peer rather than testing the pairing UI. On API 35+ it temporarily sets `activity_manager data_sync_fgs_timeout_duration` to 7000 ms and restores the original value in `finally`.
 
 ```sh
@@ -69,7 +71,7 @@ PASS new session completed, recent control retained
 
 ActivityManager logged `FGS (dataSync) timed out` at 20:21:24.410 and `Stop FGS timeout` at 20:21:24.417 for the same service under the 15-second OS override. The last run used a new batch of 60 stale files and one recent file. No service remained. Ordinary visible sync can prune files between runs, so the assertions compare counts **while hidden**, not across foreground returns.
 
-The deterministic JVM regression blocks the real prune loop during a query and during a delete. In each case it invalidates the ticket twice (Stop then immediate restart) **before** allowing the provider call to return. Both cases passed: no stale delete after the query, no next query after the delete, and a fresh pass retains unknown/recent timestamps.
+The deterministic JVM regression also blocks legacy cleanup during the root query and during the document read. Stop followed by immediate restart prevents a stale read after the query and a stale delete after the read; only a fresh pass can remove the document. It also blocks the real prune loop during a query and during a delete. In each case it invalidates the ticket twice (Stop then immediate restart) **before** allowing the provider call to return. Both cases passed: no stale delete after the query, no next query after the delete, and a fresh pass retains unknown/recent timestamps.
 
 ```sh
 kotlinc android/app/src/main/kotlin/dev/nekoium/allium/FolderPass.kt test/android_folder_pass_test.kt -include-runtime -d folder-test.jar

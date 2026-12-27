@@ -11,9 +11,11 @@ const emu = path.join(sdk, 'emulator', 'emulator.exe');
 const apk = path.resolve('build/app/outputs/flutter-apk/app-debug.apk');
 const image = 'system-images/android-36/google_apis/x86_64/';
 if (!fs.existsSync(path.join(sdk, image, 'system.img'))) throw Error('Install API 36 first');
-const kernel = spawnSync('unzip', ['-p', apk, 'assets/flutter_assets/kernel_blob.bin'],
-  {windowsHide:true, maxBuffer:256*1024*1024});
-if (!kernel.stdout?.includes('ALLIUM_SMOKE_OK')) throw Error('Expected smoke APK');
+if (require.main === module) {
+  const kernel = spawnSync('unzip', ['-p', apk, 'assets/flutter_assets/kernel_blob.bin'],
+    {windowsHide:true, maxBuffer:256*1024*1024});
+  if (!kernel.stdout?.includes('ALLIUM_SMOKE_OK')) throw Error('Expected smoke APK');
+}
 fs.mkdirSync('.tmp', {recursive:true});
 const root = fs.mkdtempSync(path.resolve('.tmp/android-smoke-'));
 const home = path.join(root, 'profile');
@@ -28,8 +30,12 @@ const env = {...process.env, ANDROID_HOME:sdk, ANDROID_AVD_HOME:home, ANDROID_US
 const opts = {env, windowsHide:true, cwd:home};
 const args = ['-P', service, '-s', serial];
 function run(...command) {
-  const p = spawnSync(adb, [...args, ...command], {...opts, timeout:command[0]==='install'?90000:command[1]==='am'?45000:8000});
-  if (p.status !== 0) throw Error('adb '+command[0]+': '+p.stderr?.toString().slice(0,220));
+  const p = spawnSync(adb, [...args, ...command], {...opts, maxBuffer:8*1024*1024, timeout:command[0]==='install'?120000:command[1]==='am'?60000:12000});
+  if (p.status !== 0) {
+    const detail = p.error?.message || p.stderr?.toString() || p.stdout?.toString() || `exit ${p.status}`;
+    const operation = command[0] === 'shell' ? command.slice(0, 4).join(' ') : command[0];
+    throw Error(`adb ${operation}: ${detail.slice(0,220)}`);
+  }
   return p.stdout;
 }
 function free(port) {
@@ -39,7 +45,7 @@ function free(port) {
     server.listen(port, '127.0.0.1', ()=>server.close(ok));
   });
 }
-async function main() {
+async function main(check) {
   for (const n of [port, port+1, Number(service)]) await free(n);
   fs.writeFileSync(path.join(home,'AlliumTest.ini'),`avd.ini.encoding=UTF-8\npath=${avd}\ntarget=android-36\n`);
   fs.writeFileSync(path.join(avd,'config.ini'), `AvdId=AlliumTest
@@ -63,17 +69,18 @@ disk.dataPartition.size=4G
     await delay(1000);
     if (server.exitCode !== null) throw Error('Cannot isolate adb');
     emulator = spawn(emu,['-avd','AlliumTest','-port',String(port),'-no-window','-no-sim','-no-snapshot','-no-audio',
-      '-no-boot-anim','-crash-report-mode','disabled','-gpu','swiftshader','-feature','-Vulkan','-cores','2','-memory','2048',
+      '-no-boot-anim','-crash-report-mode','disabled','-gpu','swiftshader','-feature','-Vulkan','-cores',check?'4':'2','-memory',check?'3072':'2048',
       '-network-user-mode-options','restrict=on,ipv6=off','-wifi-user-mode-options','restrict=on,ipv6=off',
       '-dns-server','127.0.0.1','-http-proxy','http://127.0.0.1:1'], {...opts,stdio:['ignore',log,log]});
     let ready = false;
-    for (let i=0; i<85; i++) {
+    for (let i=0; i<(check ? 210 : 85); i++) {
       await delay(2000);
       if (emulator.exitCode !== null || server.exitCode !== null) throw Error('Isolated emulator exited');
       try { ready = run('shell','getprop','sys.boot_completed').toString().trim()==='1'; } catch {}
       if (ready) break;
     }
     if (!ready) throw Error('Boot timed out');
+    if (check) return await check(run);
     console.log(run('install',apk).toString().trim());
     run('shell','am','start','-W','-n','dev.nekoium.allium/.MainActivity');
     for (let i=0; i<35; i++) {
@@ -106,4 +113,5 @@ disk.dataPartition.size=4G
     }
   }
 }
-main().catch(e=>{console.error(e.message); process.exitCode=1});
+module.exports = main;
+if (require.main === module) main().catch(e=>{console.error(e.message); process.exitCode=1});

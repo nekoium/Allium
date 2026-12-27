@@ -49,7 +49,7 @@ The standalone [SKILL.md](SKILL.md) ships next to `allium.exe` and documents fil
 
 ## Send large files without holding up your inbox
 
-Over **LAN or Tailscale**, Allium **0.2.2 or later on both devices** can send ordinary files of multiple GiB with **no fixed Allium file-size limit**. Both devices need enough free storage for a local copy. A saved download needs room for another copy. Above **20 MiB**, check the file name and measured size before choosing **Send**.
+Over **LAN or Tailscale**, devices running **compatible encrypted-sync builds** can send ordinary files of multiple GiB with **no fixed Allium file-size limit**. Both devices need enough free storage for a local copy. A saved download needs room for another copy. Above **20 MiB**, check the file name and measured size before choosing **Send**.
 
 <p align="center">
   <a href="docs/releases/0.2.2/01-android-confirm.png"><img src="docs/releases/0.2.2/01-android-confirm.png" width="268" alt="Android Send large file? dialog showing a 3 GiB video and Cancel and Send buttons"></a>
@@ -59,8 +59,8 @@ Over **LAN or Tailscale**, Allium **0.2.2 or later on both devices** can send or
 
 - **Resume from verified blocks.** After a disconnect or restart, updated peers reuse the verified part. Allium retries temporary interruptions automatically a limited number of times. If it stops, check the connection or free up space, then select **Retry**. **Cancel** on the receiver discards the partial file.
 - **Keep receiving other cards.** Small cards can arrive while a large file is downloading. The file card shows byte progress and offers Copy, Download, or Share where supported once the whole file is verified.
-- **Send large images the same way.** Paste, drop, share or pick an image above 20 MiB to confirm its size before sending. Allium streams the original as a resumable file and shows an image preview after verification when the local decoder and memory budget allow it. Older file-capable clients receive a file instead of a preview.
-- **Know the limits.** Images and files sent via a shared folder remain limited to **20 MiB per item**. Allium 0.2.1 receives files up to 128 MiB, and earlier file-capable versions receive up to 20 MiB. Unsupported files are skipped for those peers. Older peers restart interrupted downloads from the beginning.
+- **Send large images the same way.** Paste, drop, share or pick an image above 20 MiB to confirm its size before sending. Allium streams the original as a resumable file and shows an image preview after verification when the local decoder and memory budget allow it.
+- **Know the limits.** Images and files sent via a shared folder remain limited to **20 MiB per item**. Plaintext-only builds, including 0.2.4, cannot connect to encrypted LAN sync. Update both devices before pairing.
 
 ## Get started
 
@@ -81,7 +81,7 @@ ZIP and APK downloads have SHA-256 checksum files. [Release downloads and notes]
 ### Pair once, then send a card
 
 1. On Windows, press **Ctrl+Alt+Q** or click the tray icon to open the inbox. In **Settings** on both devices, choose **LAN / Tailscale**.
-2. In **Nearby**, select **Pair** next to your device. Compare the six-digit codes on both screens, then choose **Allow** on the receiver. Nearby uses local broadcasts. If discovery cannot find your device, use **Show QR** on that device and scan it with Allium on Android. QR pairing still needs a reachable network path.
+2. In **Nearby**, select **Pair** next to your device. Compare all six groups on both screens, then choose **Allow** on both devices. Upgrading from plaintext pairing requires one new pairing after both apps are updated; subsequent updates keep your identity. Nearby uses local broadcasts. If discovery cannot find your device, use **Show QR** on that device and scan it with Allium on Android. QR pairing still needs a reachable network path.
 3. Drop a file into the Windows inbox. Open Allium on Android and tap **Download** on its card.
 
 Windows can keep syncing in the tray. On Android, sync normally runs while Allium is visible. To finish a transfer after leaving the app, tap **Settings → Background sync → Start**. Stop from Settings or the ongoing notification. Each [session](docs/ANDROID-SESSIONS.md) ends on completion, after a minute idle, or at 15 minutes at the latest. Android can end it sooner. Pairing, setup and previous preferences never start a session. Reopen Allium to catch up; unattended delivery is not guaranteed.
@@ -102,8 +102,8 @@ Windows can keep syncing in the tray. On Android, sync normally runs while Alliu
 ## What stays on your devices
 
 - **Expiry.** Retrying or cancelling a transfer does not extend the 24 hours. Expiry cleans up Allium’s copy. Downloads, backups, and shared-folder history can retain content.
-- **Local storage.** The app stores cards, attachments, and settings in the platform’s app data area without app-level encryption at rest. Access depends on OS protections. A synced folder has its own access rules and contains card content and configuration, including pairing keys. Use a folder dedicated to peers you trust.
-- **Network boundary.** In LAN / Tailscale mode, each device runs its own sync listener. Pairing controls peer access. LAN HTTP is plaintext, so use it on a trusted network and keep the listener off the public internet. Tailscale encrypts traffic between devices on its network.
+- **Local storage.** Cards and attachments are not encrypted at rest by Allium. Folder sync shares content only. Windows DPAPI and Android Keystore protect local identity and pairing credentials. Clean up old folder copies and backups separately.
+- **Network boundary.** Pairing and sync use pinned TLS, including streamed files. Nearby discloses device names, public IDs, certificate fingerprints and addresses. Never approve an unexpected request. Keep the listener off the public internet. [Trust, upgrades and recovery](docs/security/README.md)
 
 ## Documentation
 

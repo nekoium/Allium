@@ -51,7 +51,49 @@ private fun interrupt(duringDelete: Boolean) {
     }
 }
 
+private fun interruptLegacy(duringRead: Boolean) {
+    val worker = Executors.newSingleThreadExecutor()
+    val entered = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    val calls = mutableListOf<String>()
+    fun block() {
+        entered.countDown()
+        check(resume.await(10, SECONDS))
+    }
+    fun cleanup(pass: FolderPass) = pass.removeLegacy(query = {
+        calls += "query"
+        if (!duringRead) block()
+        "config.json"
+    }, matches = {
+        calls += "read"
+        if (duringRead) block()
+        true
+    }, delete = { calls += "delete" })
+    try {
+        val old = FolderPass(FolderPass.generation)
+        val stale = worker.submit<Boolean> {
+            runCatching { cleanup(old) }.exceptionOrNull() is CancellationException
+        }
+        check(entered.await(10, SECONDS))
+        FolderPass.invalidate() // Stop
+        FolderPass.invalidate() // immediate restart
+        val fresh = FolderPass(FolderPass.generation)
+        resume.countDown()
+        check(stale.get(10, SECONDS))
+        check(calls == if (duringRead) listOf("query", "read") else listOf("query"))
+        println("PASS legacy ${calls.last()} interrupted; stale cleanup cancelled")
+        calls.clear()
+        cleanup(fresh)
+        check(calls == listOf("query", "read", "delete"))
+    } finally {
+        resume.countDown()
+        worker.shutdownNow()
+    }
+}
+
 fun main() {
+    interruptLegacy(duringRead = false)
+    interruptLegacy(duringRead = true)
     interrupt(duringDelete = false)
     interrupt(duringDelete = true)
 }

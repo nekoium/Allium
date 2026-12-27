@@ -13,6 +13,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
+import 'lan_fixture.dart';
+
 const mib = PartialFile.blockSize;
 const bulk = bool.fromEnvironment('ALLIUM_BULK');
 
@@ -119,7 +121,8 @@ void main() {
             ..add(
               Peer(
                 '127.0.0.1:${push ? rx.port : tx.port}',
-                (push ? target : source).config.key,
+                (push ? target : source).grant,
+                pin: (push ? target : source).identity.pin,
               ),
             );
           await (push ? tx : rx).sync();
@@ -233,7 +236,9 @@ void main() {
     () async {
       final card = await make(maxFileBytes + 1);
       target.space.available = (_) async => card.size!;
-      target.config.peers.add(Peer('127.0.0.1:${tx.port}', source.config.key));
+      target.config.peers.add(
+        Peer('127.0.0.1:${tx.port}', source.grant, pin: source.identity.pin),
+      );
       await target.space.run(target.directory, 1, (_) async {
         await rx.sync();
         await target.finished.future;
@@ -272,12 +277,12 @@ void main() {
       await f.close();
       await source.merge([huge]);
       expect(source.pending(huge), isFalse);
-      final client = HttpClient();
+      final client = source.client;
       addTearDown(() => client.close(force: true));
       final req = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${tx.port}/v1/records'),
+        Uri.parse('https://127.0.0.1:${tx.port}/v1/records'),
       );
-      req.headers.set('authorization', 'Bearer ${source.config.key}');
+      req.headers.set('authorization', 'Bearer ${source.grant}');
       req.headers.set('x-allium-files', '1');
       req.headers.set('x-allium-large-files', '1');
       final expected = [small.id, supported.id];
@@ -286,7 +291,11 @@ void main() {
             .map((r) => r.id),
         unorderedEquals(expected),
       );
-      final legacy = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final legacy = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        source.identity.context,
+      );
       addTearDown(() => legacy.close(force: true));
       final posted = Completer<List<CardRecord>>();
       legacy.listen((r) async {
@@ -300,7 +309,11 @@ void main() {
         }
         await r.response.close();
       });
-      final peer = Peer('127.0.0.1:${legacy.port}', source.config.key);
+      final peer = Peer(
+        '127.0.0.1:${legacy.port}',
+        source.grant,
+        pin: source.identity.pin,
+      );
       source.config.peers.add(peer);
       await tx.sync();
       expect((await posted.future).map((r) => r.id), unorderedEquals(expected));
@@ -312,7 +325,11 @@ void main() {
     'transient GET failures back off, stop and permit explicit retry',
     () async {
       final card = await make(maxFileBytes + 1);
-      final remote = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final remote = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        source.identity.context,
+      );
       addTearDown(() => remote.close(force: true));
       var calls = 0;
       remote.listen((r) async {
@@ -334,7 +351,11 @@ void main() {
       await rx.close();
       rx = PeerSync(target, clock: () => now);
       target.config.peers.add(
-        Peer('127.0.0.1:${remote.port}', source.config.key),
+        Peer(
+          '127.0.0.1:${remote.port}',
+          source.grant,
+          pin: source.identity.pin,
+        ),
       );
       Future<void> exchange() async {
         await rx.sync();

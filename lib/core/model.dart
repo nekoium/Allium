@@ -308,11 +308,18 @@ List<String> orderedAddresses(Iterable<String> addresses) {
 }
 
 class Peer {
-  Peer(String address, this.key, {this.id, this.name, List<String>? addresses})
-    : addresses = List.unmodifiable(
-        orderedAddresses([address, ...?addresses]),
-      ) {
+  Peer(
+    String address,
+    this.key, {
+    required this.pin,
+    this.id,
+    this.name,
+    List<String>? addresses,
+  }) : addresses = List.unmodifiable(
+         orderedAddresses([address, ...?addresses]),
+       ) {
     if (this.addresses.isEmpty ||
+        !pinPattern.hasMatch(pin) ||
         !pairingKeyPattern.hasMatch(key) ||
         (id != null && !idPattern.hasMatch(id!)) ||
         (name != null && (name!.isEmpty || name!.length > 80)) ||
@@ -320,7 +327,7 @@ class Peer {
       throw const FormatException('Invalid peer');
     }
   }
-  final String key;
+  final String key, pin;
   final String? id, name;
   final List<String> addresses;
   String get address => addresses.first;
@@ -329,6 +336,7 @@ class Peer {
       addresses.map((a) => Uri.parse(a).host).toSet().join(' · ');
   Map<String, dynamic> toJson() => {
     'address': address,
+    'pin': pin,
     'key': key,
     if (id != null) 'id': id,
     if (name != null) 'name': name,
@@ -337,17 +345,19 @@ class Peer {
   factory Peer.fromJson(Map<String, dynamic> json) => Peer(
     json['address'] as String,
     json['key'] as String,
+    pin: json['pin'] as String,
     id: json['id'] as String?,
     name: json['name'] as String?,
     addresses: (json['addresses'] as List?)?.cast<String>(),
   );
 }
 
+final pinPattern = RegExp(r'^[0-9a-f]{64}$');
 final pairingKeyPattern = RegExp(r'^[A-Za-z0-9_-]{24,128}$');
 
 String normalizeAddress(String address) {
-  final uri = Uri.parse(address.contains('://') ? address : 'http://$address');
-  if (!['http', 'https'].contains(uri.scheme) ||
+  final uri = Uri.parse(address.contains('://') ? address : 'https://$address');
+  if (uri.scheme != 'https' ||
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
       (uri.path.isNotEmpty && uri.path != '/') ||
@@ -367,11 +377,11 @@ class AppConfig {
     this.notifications = true,
     this.legacyBackgroundChoice,
     this.port = 9527,
-    String? key,
+    this.needsPairing = false,
     this.folder,
-  }) : peers = peers ?? [],
-       key = key ?? _newKey();
-  String mode, key;
+  }) : peers = peers ?? [];
+  bool needsPairing;
+  String mode;
   List<Peer> peers;
   bool notifications;
   // Historical intent only. A session is never serialized.
@@ -382,16 +392,13 @@ class AppConfig {
   bool get hasActiveSync =>
       mode == 'lan' ? peers.isNotEmpty : folder != null && folder!.isNotEmpty;
 
-  static String _newKey() => base64Url.encode(
-    List<int>.generate(24, (_) => Random.secure().nextInt(256)),
-  );
   Map<String, dynamic> toJson() => {
     'mode': mode,
     'peers': peers.map((p) => p.toJson()).toList(),
     'notifications': notifications,
     'legacyBackgroundChoice': ?legacyBackgroundChoice,
     'port': port,
-    'key': key,
+    'needsPairing': needsPairing,
     'folder': folder,
   };
   factory AppConfig.fromJson(Map<String, dynamic> json) {
@@ -402,7 +409,7 @@ class AppConfig {
           ? json['backgroundSync'] as bool?
           : json['legacyBackgroundChoice'] as bool?,
       port: json['port'] as int,
-      key: json['key'] as String,
+      needsPairing: json['needsPairing'] == true,
       folder: json['folder'] as String?,
       peers: (json['peers'] as List)
           .map((p) => Peer.fromJson(Map<String, dynamic>.from(p)))
@@ -411,7 +418,6 @@ class AppConfig {
     if (!['lan', 'syncthing'].contains(config.mode) ||
         config.port < 1 ||
         config.port > 65535 ||
-        !RegExp(r'^[A-Za-z0-9_-]{24,128}$').hasMatch(config.key) ||
         config.peers.length > 64) {
       throw const FormatException('Invalid configuration');
     }

@@ -7,6 +7,8 @@ import 'package:allium/core/sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
 
+import 'lan_fixture.dart';
+
 void main() {
   late Directory temp;
   final stores = <CardStore>[];
@@ -137,22 +139,22 @@ void main() {
   });
 
   test(
-    'cold open never grants background access for an existing folder',
+    'cold open migrates folder once without granting background access',
     () async {
       final a = await store('a');
       final file = File('${a.directory.path}/config.json');
-      final data =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      data[a.deviceId]['folder'] = '${temp.path}/shared';
-      await file.writeAsString(jsonEncode(data));
+      await a.privateFile.delete();
+      await file.writeAsString(
+        jsonEncode({
+          a.deviceId: {...a.config.toJson(), 'folder': '${temp.path}/shared'},
+        }),
+      );
       final b = CardStore(a.directory, a.deviceId, clock: () => now);
       await b.open();
       stores.add(b);
       expect(b.config.legacyBackgroundChoice, isNull);
-      expect(
-        jsonDecode(await file.readAsString())[a.deviceId]['backgroundSync'],
-        isNull,
-      );
+      expect(b.config.toJson(), isNot(contains('backgroundSync')));
+      expect(jsonDecode(await file.readAsString()), {'localIdentity': 2});
       file.setLastModifiedSync(DateTime(2000));
       final before = file.lastModifiedSync();
       final c = CardStore(a.directory, a.deviceId, clock: () => now);
@@ -217,11 +219,11 @@ void main() {
     );
     expect(() => a.imageFile('../../x'), throwsFormatException);
     expect(
-      () => Peer('http://user:pass@localhost:42', 'a' * 32),
+      () => Peer('https://user:pass@localhost:42', 'a' * 32, pin: 'a' * 64),
       throwsFormatException,
     );
     expect(
-      () => Peer('http://localhost:42/path', 'a' * 32),
+      () => Peer('https://localhost:42/path', 'a' * 32, pin: 'a' * 64),
       throwsFormatException,
     );
     await expectLater(
@@ -236,9 +238,11 @@ void main() {
       final server = PeerSync(s);
       await server.start(address: InternetAddress.loopbackIPv4, port: 0);
       servers.add(server);
-      a.config.peers.add(Peer('127.0.0.1:${server.port}', s.config.key));
+      a.config.peers.add(
+        Peer('127.0.0.1:${server.port}', s.grant, pin: s.identity.pin),
+      );
     }
-    a.config.peers.add(Peer('127.0.0.1:1', 'a' * 32));
+    a.config.peers.add(Peer('127.0.0.1:1', 'a' * 32, pin: 'a' * 64));
     final text = await a.addText('offline');
     await b.addText('from B');
     final image = await a.addImage(
@@ -268,7 +272,7 @@ void main() {
     await a.delete(text.id);
     await sync.sync();
     expect(b.cards.any((r) => r.id == text.id), isFalse);
-    expect(sync.errors.keys, contains('http://127.0.0.1:1'));
+    expect(sync.errors.keys, contains('https://127.0.0.1:1'));
   });
 
   test(
@@ -278,17 +282,17 @@ void main() {
       final server = PeerSync(a);
       await server.start(address: InternetAddress.loopbackIPv4, port: 0);
       servers.add(server);
-      final client = HttpClient();
+      final client = a.client;
       final req = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+        Uri.parse('https://127.0.0.1:${server.port}/v1/records'),
       );
       final res = await req.close();
       expect(res.statusCode, 401);
       await res.drain<void>();
       final bad = await client.postUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+        Uri.parse('https://127.0.0.1:${server.port}/v1/records'),
       );
-      bad.headers.set('Authorization', 'Bearer ${a.config.key}');
+      bad.headers.set('Authorization', 'Bearer ${a.grant}');
       bad.write('[{}]');
       final result = await bad.close();
       expect(result.statusCode, 400);
@@ -348,19 +352,21 @@ void main() {
       servers.add(server);
       final sync = PeerSync(a);
       servers.add(sync);
-      a.config.peers.add(Peer('127.0.0.1:${server.port}', b.config.key));
+      a.config.peers.add(
+        Peer('127.0.0.1:${server.port}', b.grant, pin: b.identity.pin),
+      );
       await sync.sync();
       expect(sync.errors, isEmpty);
       expect(a.cards.map((c) => c.id), contains(inbound.id));
       expect(await a.attachmentFile(inbound.file!).length(), 0);
       expect(b.cards.map((c) => c.id), contains(outbound.id));
       expect(await b.attachmentFile(outbound.file!).readAsBytes(), [3, 2, 1]);
-      final client = HttpClient();
+      final client = b.client;
       addTearDown(() => client.close(force: true));
       final req = await client.getUrl(
-        Uri.parse('http://127.0.0.1:${server.port}/v1/records'),
+        Uri.parse('https://127.0.0.1:${server.port}/v1/records'),
       );
-      req.headers.set('Authorization', 'Bearer ${b.config.key}');
+      req.headers.set('Authorization', 'Bearer ${b.grant}');
       final res = await req.close();
       expect(
         decodeRecords(await readLimited(res, 4096)).single.text,
@@ -408,9 +414,8 @@ void main() {
     await syncFolder(a, folder);
     await syncFolder(b, folder);
     expect(b.cards, isEmpty);
-    final config =
-        jsonDecode(utf8.decode((await folder.read('config.json'))!)) as Map;
-    expect(config.keys, containsAll([a.deviceId, b.deviceId]));
+    expect(await folder.read('config.json'), isNull);
+    expect(a.config.notifications, isFalse);
   });
   test('Syncthing folder purges expired records', () async {
     final a = await store('a');

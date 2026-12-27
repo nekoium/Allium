@@ -407,7 +407,7 @@ void main() {
         return null;
       });
       await services.syncSelectedFolder(tree);
-      expect(calls, ['list:7', 'read:7', 'write:7', 'pruneAttachments:7']);
+      expect(calls, ['list:7', 'pruneAttachments:7']);
       calls.clear();
       generation = null; // Hidden and no running session.
       await services.syncSelectedFolder(tree);
@@ -415,7 +415,7 @@ void main() {
       await services.syncSelectedFolder(tree, cancelled: () => true);
       expect(calls, isEmpty);
       await services.syncSelectedFolder(tree);
-      expect(calls, ['list:9', 'read:9', 'write:9', 'pruneAttachments:9']);
+      expect(calls, ['list:9', 'pruneAttachments:9', 'read:9']);
       generation = 10;
       await expectLater(
         services.syncSelectedFolder(tree),
@@ -431,7 +431,7 @@ void main() {
     var visible = false;
     var running = false;
     final commands = <bool>[];
-    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32));
+    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32, pin: 'b' * 64));
     messenger.setMockMethodCallHandler(native, (call) async {
       if (call.method == 'systemState') {
         return {
