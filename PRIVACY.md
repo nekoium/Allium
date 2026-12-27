@@ -2,7 +2,7 @@
 
 **Updated 27 December 2026 · Developer: [nekoium](https://github.com/nekoium/Allium)**
 
-For privacy questions, [open an Allium issue](https://github.com/nekoium/Allium/issues). Reading this policy requires no account. Posting an issue requires a GitHub account and is **public**. Don't include private information, device details, addresses, logs, QR images or pairing codes.
+For private questions or data deletion requests, email nekoium at [nekopticon@gmail.com](mailto:nekopticon@gmail.com). Reading this policy requires no account. [GitHub Issues](https://github.com/nekoium/Allium/issues) are **public**. Don't post private information, device details, addresses, logs, QR images or pairing codes there.
 
 This policy covers the [0.2.4 release](https://github.com/nekoium/Allium/releases/tag/v0.2.4) and newer Android development builds. Some development builds still display the same version number. The differences below are identified by the controls and features in the app.
 
@@ -50,4 +50,6 @@ Android or your device manufacturer may back up or transfer eligible app data an
 
 Cards expire 24 hours after their ordering timestamp. Reordering can change that time; editing does not renew it. Delete a card to remove it earlier. Allium keeps a deletion marker without the content until expiry to tell other devices. Cleanup runs when the app can run; unreferenced attachments, staging files and incomplete transfers may remain until cleanup. Shared attachments can remain while another card uses them. Deletion isn't a secure wipe or an immediate recall from disconnected devices.
 
-Settings and identity do not expire with cards. Clearing Allium's storage in Android settings or uninstalling removes local app data, including credentials. Check other devices, shared folders and their histories, Downloads, clipboard and notification history, backups, and any apps you shared with. Delete those copies separately or contact their operators. Neither clearing Allium nor contacting the developer can erase those copies or Google's SDK records. Third-party retention and deletion controls depend on the provider.
+Settings and identity do not expire with cards. Clearing Allium's storage in Android settings or uninstalling removes local app data, including credentials. Check other devices, shared folders and their histories, Downloads, clipboard and notification history, backups, and any apps you shared with. Delete those copies separately or contact their operators. Third-party retention and deletion controls depend on the provider.
+
+You can request deletion of information you sent to the developer, such as a support email. The developer cannot remotely erase your local inbox, external copies or Google's SDK records.
