@@ -472,8 +472,7 @@ class PeerSync extends ChangeNotifier {
       final payload =
           (request.uri.path.startsWith('/v1/files/') ||
               request.uri.path.startsWith('/v1/images/')) &&
-          request.headers[HttpHeaders.authorizationHeader]?.singleOrNull ==
-              'Bearer ${store.config.key}';
+          _authorized(request);
       if (payload) _servingFiles++;
       unawaited(
         _serve(request).whenComplete(() {
@@ -483,6 +482,11 @@ class PeerSync extends ChangeNotifier {
     });
   }
 
+  bool _authorized(HttpRequest request) {
+    final auth = request.headers[HttpHeaders.authorizationHeader]?.singleOrNull;
+    return store.config.peers.any((peer) => auth == 'Bearer ${peer.key}');
+  }
+
   Future<void> _serve(HttpRequest request) async {
     final large = request.headers.value(_large) == '1';
     final resume = large && request.headers.value(_resume) == '1';
@@ -490,11 +494,7 @@ class PeerSync extends ChangeNotifier {
     try {
       if (request.uri.path.startsWith('/v2/pair/') && pairingHandler != null) {
         await pairingHandler!(request);
-      } else if (!store.config.peers.any(
-        (peer) =>
-            request.headers.value(HttpHeaders.authorizationHeader) ==
-            'Bearer ${peer.key}',
-      )) {
+      } else if (!_authorized(request)) {
         request.response.statusCode = HttpStatus.unauthorized;
       } else if (request.uri.path == '/v1/records' && request.method == 'GET') {
         request.response.headers.contentType = ContentType.json;

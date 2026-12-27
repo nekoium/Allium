@@ -32,7 +32,7 @@ function command(program, args, cwd = repo) {
 }
 function build() {
   fs.mkdirSync(stage, {recursive:true});
-  const source = command('git', ['ls-files','-z','--','android','assets','lib','tools/lan_check','pubspec.yaml','pubspec.lock']);
+  const source = command('git', ['ls-files','-z','--','android','assets','lib','tools/lan_check','third_party/qr_code_scanner_plus','pubspec.yaml','pubspec.lock']);
   for (const file of source.split('\0').filter(Boolean)) {
     const target = path.join(stage, file);
     fs.mkdirSync(path.dirname(target), {recursive:true});

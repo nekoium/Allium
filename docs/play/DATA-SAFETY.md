@@ -27,7 +27,9 @@ Treat transmission off device, including via SDKs, as collection unless a docume
 
 ## Scanner evidence and SDK answers
 
-[Lockfile](../../pubspec.lock): `mobile_scanner` 7.5.0. Its Android `build.gradle.kts` defaults `dev.steenbakker.mobile_scanner.useUnbundled` to false; [project properties](../../android/gradle.properties) do not override it. [Resolved Maven inventory](../../tools/android_verify/evidence/maven.txt) includes:
+**Current source:** [offline ZXing scanner and packaging checks](../ANDROID-SCANNER.md). The debug and local test-key release APKs reviewed for #48 have no ML Kit or Play services implementation. Camera frames are processed locally without an SDK reporting step. This does not change the disclosures for older active builds or establish what Play delivers.
+
+**ML Kit baseline only.** [Lockfile at 0672051](https://github.com/nekoium/Allium/blob/0672051/pubspec.lock): `mobile_scanner` 7.5.0. Its Android `build.gradle.kts` defaults `dev.steenbakker.mobile_scanner.useUnbundled` to false; [project properties](../../android/gradle.properties) do not override it. [Resolved Maven inventory](../../tools/android_verify/evidence/maven.txt) includes:
 
 - `com.google.mlkit:barcode-scanning:17.3.0`, `barcode-scanning-common:17.0.0`, `common:18.11.0`, `vision-common:17.3.0`, `vision-interfaces:16.3.0`;
 - `com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1`, `play-services-base:18.5.0`, `play-services-basement:18.4.0`, `play-services-tasks:18.2.0`; CameraX 1.6.1;

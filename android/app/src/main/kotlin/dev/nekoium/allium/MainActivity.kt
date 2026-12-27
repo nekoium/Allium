@@ -37,8 +37,10 @@ class MainActivity : FlutterActivity() {
     private var filesChannel: MethodChannel? = null
     private val attachments = AttachmentFiles(this)
     private var pendingPicker: MethodChannel.Result? = null
+    private var cameraPermission: MethodChannel.Result? = null
 
     companion object {
+        private const val CAMERA_REQUEST = 9548
         private val imports = Executors.newFixedThreadPool(2)
         private var importsReady = false // The cached Flutter engine can outlive the Activity.
     }
@@ -123,6 +125,24 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        if (requestCode != CAMERA_REQUEST) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+            return
+        }
+        cameraPermission?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        cameraPermission = null
+    }
+
+    override fun onDestroy() {
+        // A cached engine may still be waiting when the activity goes away.
+        cameraPermission?.success(false)
+        cameraPermission = null
+        super.onDestroy()
+    }
+
     override fun onStop() {
         if (!BackgroundSyncService.running) FolderPass.invalidate()
         super.onStop()
@@ -134,7 +154,16 @@ class MainActivity : FlutterActivity() {
         FlutterEngineCache.getInstance().put("allium", flutterEngine)
         filesChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.nekoium.allium/files")
         filesChannel!!.setMethodCallHandler { call, result ->
-                if (call.method == "systemState") {
+                if (call.method == "requestPairingCamera") {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        result.success(true)
+                    } else if (cameraPermission != null) {
+                        result.success(false)
+                    } else {
+                        cameraPermission = result
+                        requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+                    }
+                } else if (call.method == "systemState") {
                     val manager = getSystemService(NotificationManager::class.java)
                     result.success(mapOf(
                         "notifications" to (manager.areNotificationsEnabled() &&

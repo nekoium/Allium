@@ -431,7 +431,7 @@ void main() {
     var visible = false;
     var running = false;
     final commands = <bool>[];
-    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32));
+    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32, pin: 'b' * 64));
     messenger.setMockMethodCallHandler(native, (call) async {
       if (call.method == 'systemState') {
         return {
