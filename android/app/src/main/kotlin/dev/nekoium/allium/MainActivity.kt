@@ -123,6 +123,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onStop() {
+        if (!BackgroundSyncService.running) FolderPass.invalidate()
+        super.onStop()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         FlutterEngineCache.getInstance().put("allium", flutterEngine)
@@ -134,6 +139,7 @@ class MainActivity : FlutterActivity() {
                         "notifications" to (manager.areNotificationsEnabled() &&
                             manager.getNotificationChannel("cards")?.importance != NotificationManager.IMPORTANCE_NONE),
                         "restricted" to getSystemService(ActivityManager::class.java).isBackgroundRestricted,
+                        "syncVisible" to BackgroundSyncService.visible(this),
                         "running" to BackgroundSyncService.running
                     ))
                 } else if (call.method == "openSettings" || call.method == "openDownload") {
@@ -155,24 +161,18 @@ class MainActivity : FlutterActivity() {
                         result.error(if (download) "open" else "settings", null, null)
                     }
                 } else if (call.method == "backgroundSync") {
-                    val enabled = call.arguments == true
-                    val service = Intent(this, BackgroundSyncService::class.java)
-                    if (!enabled) {
-                        stopService(service)
-                        result.success(false)
-                    } else if (BackgroundSyncService.running) {
-                        result.success(true)
+                    if (call.arguments == true) {
+                        BackgroundSyncService.start(this, result)
                     } else {
-                        try {
-                            startForegroundService(service)
-                            result.success(true)
-                        } catch (_: IllegalStateException) {
-                            // Android restricts background starts/time budgets; retry on resume.
-                            result.success(false)
-                        } catch (_: SecurityException) {
-                            result.success(false)
-                        }
+                        BackgroundSyncService.stop()
+                        result.success(false)
                     }
+                } else if (call.method == "folderGeneration") {
+                    val visible = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                    result.success(if (visible || BackgroundSyncService.running) FolderPass.generation else null)
+                } else if (call.method == "backgroundActivity") {
+                    BackgroundSyncService.activity()
+                    result.success(null)
                 } else if (call.method == "reserveBytes") {
                     result.success(TransferSpace.adjust(filesDir, (call.arguments as Number).toLong()))
                 } else if (call.method == "initImports") {
@@ -281,19 +281,25 @@ class MainActivity : FlutterActivity() {
                     io.execute {
                         try {
                             val args = call.arguments as Map<*, *>
+                            val pass = FolderPass((args["generation"] as? Number)?.toLong() ?: -1L)
+                            if (call.method != "download") pass.checkActive()
                             val value: Any? = when (call.method) {
                                 "download" -> attachments.download(args["path"] as String, args["name"] as String)
                                 "readAttachment" -> {
                                     val tree = Uri.parse(args["tree"] as String)
                                     val name = attachmentName(args["name"])
-                                    resolve(tree, "files/$name", false)?.let { attachments.stage(it).absolutePath }
+                                    resolve(pass, tree, "files/$name", false)?.let {
+                                        pass.checkActive()
+                                        attachments.stage(it).absolutePath
+                                    }
                                 }
                                 "writeAttachment" -> {
                                     val tree = Uri.parse(args["tree"] as String)
                                     val name = attachmentName(args["name"])
-                                    if (resolve(tree, "files/$name", false) == null) {
+                                    if (resolve(pass, tree, "files/$name", false) == null) {
                                         val source = attachments.storedFile(args["source"] as String)
-                                        val parent = resolve(tree, "files", true)!!
+                                        val parent = resolve(pass, tree, "files", true)!!
+                                        pass.checkActive()
                                         val temp = DocumentsContract.createDocument(contentResolver, parent,
                                             "application/octet-stream", "${UUID.randomUUID()}.tmp")!!
                                         try {
@@ -310,26 +316,28 @@ class MainActivity : FlutterActivity() {
                                 }
                                 "pruneAttachments" -> {
                                     val tree = Uri.parse(args["tree"] as String)
-                                    val dir = resolve(tree, "files", true)!!
+                                    val dir = resolve(pass, tree, "files", true)!!
                                     val retained = (args["retained"] as List<*>).toSet()
                                     val cutoff = System.currentTimeMillis() - 5 * 60 * 1000
-                                    for ((name, child) in children(tree, DocumentsContract.getDocumentId(dir))) {
-                                        if (!attachmentPattern.matches(name) || name in retained) continue
-                                        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.first)
-                                        val modified = contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                                    val candidates = children(pass, tree, DocumentsContract.getDocumentId(dir))
+                                        .asSequence()
+                                        .filter { (name, _) -> attachmentPattern.matches(name) && name !in retained }
+                                        .map { (_, child) -> DocumentsContract.buildDocumentUriUsingTree(tree, child.first) }
+                                    pass.prune(candidates, cutoff, modified = { uri ->
+                                        contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
                                             null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
-                                        if (modified in 1 until cutoff) DocumentsContract.deleteDocument(contentResolver, uri)
-                                    }
+                                    }, delete = { uri -> DocumentsContract.deleteDocument(contentResolver, uri) })
                                     null
                                 }
                                 "list" -> {
                                     val tree = Uri.parse(args["tree"] as String)
-                                    val dir = resolve(tree, args["path"] as String, true)!!
-                                    children(tree, DocumentsContract.getDocumentId(dir)).keys.toList()
+                                    val dir = resolve(pass, tree, args["path"] as String, true)!!
+                                    children(pass, tree, DocumentsContract.getDocumentId(dir)).keys.toList()
                                 }
                                 "read" -> {
                                     val tree = Uri.parse(args["tree"] as String)
-                                    val uri = resolve(tree, args["path"] as String, false)
+                                    val uri = resolve(pass, tree, args["path"] as String, false)
+                                    pass.checkActive()
                                     uri?.let { contentResolver.openInputStream(it)!!.use { stream ->
                                         val bytes = stream.readNBytes(32 * 1024 * 1024 + 1)
                                         require(bytes.size <= 32 * 1024 * 1024) { "File too large" }; bytes
@@ -342,12 +350,14 @@ class MainActivity : FlutterActivity() {
                                     require(bytes.size <= 32 * 1024 * 1024)
                                     val parts = safeParts(path)
                                     val parentPath = parts.dropLast(1).joinToString("/")
-                                    val parent = resolve(tree, parentPath, true)!!
-                                    val existing = resolve(tree, path, false)
+                                    val parent = resolve(pass, tree, parentPath, true)!!
+                                    val existing = resolve(pass, tree, path, false)
+                                    pass.checkActive()
                                     if (existing != null) {
                                         val same = contentResolver.openInputStream(existing)!!.use { input ->
                                             input.readNBytes(bytes.size + 1).contentEquals(bytes)
                                         }
+                                        pass.checkActive()
                                         if (!same) contentResolver.openOutputStream(existing, "wt")!!.use { it.write(bytes) }
                                     } else {
                                         val mime = if (path.endsWith(".json")) "application/json" else "application/octet-stream"
@@ -360,12 +370,17 @@ class MainActivity : FlutterActivity() {
                                     val tree = Uri.parse(args["tree"] as String)
                                     val path = args["path"] as String
                                     require(path.startsWith("cards/") && path.endsWith(".json"))
-                                    resolve(tree, path, false)?.let { DocumentsContract.deleteDocument(contentResolver, it) }
+                                    resolve(pass, tree, path, false)?.let {
+                                        pass.checkActive()
+                                        DocumentsContract.deleteDocument(contentResolver, it)
+                                    }
                                     null
                                 }
                                 else -> throw IllegalArgumentException("Unknown method")
                             }
                             main.post { result.success(value) }
+                        } catch (_: java.util.concurrent.CancellationException) {
+                            main.post { result.error("folder_cancelled", null, null) }
                         } catch (error: Throwable) { main.post { result.error("files", fileError(error), null) } }
                     }
                 }
@@ -380,25 +395,31 @@ class MainActivity : FlutterActivity() {
         require(parts.all { it.isNotEmpty() && it != "." && it != ".." && !it.contains('\\') })
         return parts
     }
-    private fun children(tree: Uri, id: String): Map<String, Pair<String, String>> {
+    private fun children(pass: FolderPass, tree: Uri, id: String): Map<String, Pair<String, String>> {
         val output = mutableMapOf<String, Pair<String, String>>()
         val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        pass.checkActive()
         contentResolver.query(childUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) output[cursor.getString(1)] = Pair(cursor.getString(0), cursor.getString(2))
+            while (true) {
+                pass.checkActive()
+                if (!cursor.moveToNext()) break
+                output[cursor.getString(1)] = Pair(cursor.getString(0), cursor.getString(2))
+            }
         }
         return output
     }
-    private fun resolve(tree: Uri, path: String, create: Boolean): Uri? {
+    private fun resolve(pass: FolderPass, tree: Uri, path: String, create: Boolean): Uri? {
         require(tree.scheme == "content")
         var id = DocumentsContract.getTreeDocumentId(tree)
         val parts = safeParts(path)
         var uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
         for ((index, part) in parts.withIndex()) {
-            val found = children(tree, id)[part]
+            val found = children(pass, tree, id)[part]
             if (found == null) {
                 if (!create) return null
                 val directory = index < parts.lastIndex || !part.contains('.')
+                pass.checkActive()
                 uri = DocumentsContract.createDocument(contentResolver, uri,
                     if (directory) DocumentsContract.Document.MIME_TYPE_DIR else "application/json", part)!!
                 id = DocumentsContract.getDocumentId(uri)
