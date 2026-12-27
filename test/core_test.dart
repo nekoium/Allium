@@ -138,7 +138,7 @@ void main() {
     expect(file.lastModifiedSync(), before);
   });
 
-  test('cold open persists automatic background-sync changes once', () async {
+  test('cold open migrates folder once without granting background access', () async {
     final a = await store('a');
     final file = File('${a.directory.path}/config.json');
     await a.privateFile.delete();
@@ -150,7 +150,8 @@ void main() {
     final b = CardStore(a.directory, a.deviceId, clock: () => now);
     await b.open();
     stores.add(b);
-    expect(b.config.backgroundSync, isTrue);
+    expect(b.config.legacyBackgroundChoice, isNull);
+    expect(b.config.toJson(), isNot(contains('backgroundSync')));
     expect(jsonDecode(await file.readAsString()), {'localIdentity': 2});
     file.setLastModifiedSync(DateTime(2000));
     final before = file.lastModifiedSync();

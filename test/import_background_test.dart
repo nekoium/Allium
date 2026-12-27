@@ -188,44 +188,34 @@ void main() {
     },
   );
 
-  test(
-    'background sync defaults, automatic enable, and manual override persist',
-    () async {
-      expect(store.config.backgroundSync, isFalse);
-      expect(store.config.backgroundSyncChosen, isFalse);
-      store.config.peers.add(
-        Peer('https://127.0.0.1:9527', 'a' * 32, pin: 'a' * 64),
-      );
-      await store.saveConfig();
-      expect(store.config.backgroundSync, isTrue);
-      expect(store.config.hasActiveSync, isTrue);
-      store.config.chooseBackgroundSync(false);
-      await store.saveConfig();
-      final restored = AppConfig.fromJson(store.config.toJson());
-      expect(restored.backgroundSync, isFalse);
-      expect(restored.backgroundSyncChosen, isTrue);
-      restored.folder = 'content://example/tree/folder';
-      restored.autoEnableBackgroundSync();
-      expect(restored.backgroundSync, isFalse);
-      restored.chooseBackgroundSync(true);
-      expect(restored.backgroundSync, isTrue);
-    },
-  );
+  test('setup never stores a background session', () async {
+    store.config.peers.add(Peer('https://127.0.0.1:9527', 'a' * 32, pin: 'a' * 64));
+    await store.saveConfig();
+    for (final config in [
+      store.config,
+      AppConfig(mode: 'syncthing', folder: 'content://folder'),
+    ]) {
+      expect(config.hasActiveSync, isTrue);
+      expect(config.toJson(), isNot(contains('backgroundSync')));
+      expect(config.legacyBackgroundChoice, isNull);
+    }
+  });
 
-  test('folder and migrated peer configuration auto-enable without overriding choice', () {
-    final folder = AppConfig(mode: 'syncthing', folder: 'content://folder');
-    folder.autoEnableBackgroundSync();
-    expect(folder.backgroundSync, isTrue);
-    expect(folder.hasActiveSync, isTrue);
-    folder.mode = 'lan';
-    expect(folder.hasActiveSync, isFalse);
-    final json =
-        AppConfig(peers: [Peer('127.0.0.1:9527', 'a' * 32, pin: 'a' * 64)])
-            .toJson()
-          ..remove('backgroundSync')
-          ..remove('backgroundSyncChosen');
-    final migrated = AppConfig.fromJson(json)..autoEnableBackgroundSync();
-    expect(migrated.backgroundSync, isTrue);
-    expect(migrated.backgroundSyncChosen, isFalse);
+  test('only explicit legacy preferences survive as inert history', () {
+    for (final chosen in [true, false]) {
+      for (final enabled in [true, false]) {
+        final migrated = AppConfig.fromJson({
+          ...AppConfig().toJson(),
+          'backgroundSync': enabled,
+          'backgroundSyncChosen': chosen,
+        });
+        final saved = migrated.toJson();
+        expect(saved, isNot(contains('backgroundSync')));
+        expect(
+          AppConfig.fromJson(saved).legacyBackgroundChoice,
+          chosen ? enabled : null,
+        );
+      }
+    }
   });
 }

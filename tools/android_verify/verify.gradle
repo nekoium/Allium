@@ -1,0 +1,9 @@
+// Only applied to a disposable source export. Keep JNI intermediates out of Pub.
+project(':jni') {
+    pluginManager.withPlugin('com.android.library') {
+        android.externalNativeBuild.cmake.buildStagingDirectory = rootProject.file('.verify-cxx')
+        android.defaultConfig.externalNativeBuild.cmake {
+            cFlags '-fdebug-compilation-dir=.'
+        }
+    }
+}

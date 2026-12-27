@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
@@ -57,13 +58,16 @@ class _PeerConnection {
     ..idleTimeout = const Duration(seconds: 2);
   late List<CardRecord> incoming;
   bool supportsFiles = false, supportsLarge = false;
-  bool resumable = false;
+  bool resumable = false, transferring = false;
   int offset = 0;
   bool accepts(int size) =>
       supportsLarge && (resumable || size <= _legacyLimit);
   String? wanted;
 
   Future<HttpClientRequest> _open(String method, String path) async {
+    // Legacy file and image requests can share the record-exchange socket.
+    transferring =
+        path.startsWith('/v1/files/') || path.startsWith('/v1/images/');
     final req = await client
         .openUrl(method, Uri.parse('$address$path'))
         .timeout(const Duration(seconds: 4));
@@ -167,7 +171,18 @@ class PeerSync extends ChangeNotifier {
   final DateTime Function() clock;
   HttpServer? _server;
   bool _busy = false, _closed = false;
-  int _fileUploads = 0;
+  int _fileUploads = 0, _servingFiles = 0;
+  bool get transferring =>
+      _receiving.isNotEmpty ||
+      _sending.isNotEmpty ||
+      _servingFiles > 0 ||
+      _connections.any((connection) => connection.transferring);
+  bool get caughtUp =>
+      !transferring &&
+      !store.cards.any(store.pending) &&
+      store.config.peers.every(
+        (peer) => statusFor(peer).state == PeerConnectionState.synced,
+      );
   // Independent sockets keep the two-second record exchange free during a transfer.
   final _receiving = <String, Future<void>>{};
   final _sending = <(String, String), Future<void>>{};
@@ -454,7 +469,17 @@ class PeerSync extends ChangeNotifier {
       );
     }
     _server!.listen((request) {
-      unawaited(_serve(request));
+      final payload =
+          (request.uri.path.startsWith('/v1/files/') ||
+              request.uri.path.startsWith('/v1/images/')) &&
+          request.headers[HttpHeaders.authorizationHeader]?.singleOrNull ==
+              'Bearer ${store.config.key}';
+      if (payload) _servingFiles++;
+      unawaited(
+        _serve(request).whenComplete(() {
+          if (payload) _servingFiles--;
+        }),
+      );
     });
   }
 
@@ -932,7 +957,13 @@ class DirectorySyncFolder implements SyncFolder {
   }
 }
 
-Future<void> syncFolder(CardStore store, SyncFolder folder) async {
+Future<void> syncFolder(
+  CardStore store,
+  SyncFolder folder, {
+  bool Function()? cancelled,
+}) async {
+  bool stopped() => cancelled?.call() ?? false;
+  if (stopped()) return;
   if (folder is DirectorySyncFolder) {
     await folder.directory.create(recursive: true);
     final root = await folder.directory.resolveSymbolicLinks();
@@ -948,6 +979,7 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
   final incoming = <CardRecord>[];
   final retained = <String>{};
   for (final name in await folder.list('cards')) {
+    if (stopped()) return;
     if (!name.endsWith('.json') ||
         !idPattern.hasMatch(name.substring(0, name.length - 5))) {
       continue;
@@ -955,6 +987,7 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
     try {
       final bytes = await folder.read('cards/$name');
       if (bytes == null) continue;
+      if (stopped()) return;
       final card = CardRecord.fromJson(jsonDecode(utf8.decode(bytes)));
       if ('${card.id}.json' != name || card.size != null) continue;
       if (card.expired(store.clock())) {
@@ -985,12 +1018,14 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       // Leave partial/conflict JSON untouched; retry on the next scan.
     }
   }
+  if (stopped()) return;
   await store.merge(incoming);
   for (final card in store.records) {
+    if (stopped()) return;
     if (!card.deleted &&
         card.image != null &&
         await store.imageFile(card.image!).exists()) {
-      if (await folder.read('images/${card.image}') == null) {
+      if (await folder.read('images/${card.image}') == null && !stopped()) {
         await folder.write(
           'images/${card.image}',
           await store.imageFile(card.image!).readAsBytes(),
@@ -1003,19 +1038,25 @@ Future<void> syncFolder(CardStore store, SyncFolder folder) async {
       if (!await file.exists()) continue;
       retained.add(name);
       if (await file.length() > maxFileBytes) continue;
+      if (stopped()) return;
       await folder.writeAttachment(name, file);
     }
+    if (stopped()) return;
     await folder.write('cards/${card.id}.json', utf8.encode(card.canonical));
   }
+  if (stopped()) return;
   await folder.pruneAttachments(retained);
+  if (stopped()) return;
   // Legacy cleanup must never prevent sending cards and their originals. A
   // provider failure is surfaced after publication and retried on the next tick.
   try {
     final legacy = await folder.read('config.json');
-    if (legacy != null && _legacyConfig(legacy)) {
+    if (!stopped() && legacy != null && _legacyConfig(legacy)) {
       await folder.removeLegacyConfig(legacy);
     }
-  } catch (_) {
+  } catch (error) {
+    if (error is PlatformException && error.code == 'folder_cancelled') rethrow;
+    if (stopped()) return;
     throw const FormatException(
       'Content synced. Could not remove old pairing data. Check folder access and retry.',
     );

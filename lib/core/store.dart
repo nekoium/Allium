@@ -214,7 +214,7 @@ class CardStore {
       }
       identity = LanIdentity.generate();
     }
-    if (_verified == null || config.autoEnableBackgroundSync()) {
+    if (_verified == null) {
       await saveConfig();
     }
     // A crash before this final step resumes from the verified private record.
@@ -226,7 +226,6 @@ class CardStore {
       utf8.decode(await protect(await file.readAsBytes(), false));
 
   Future<void> saveConfig() => _serial(() async {
-    config.autoEnableBackgroundSync();
     await _persist(config.toJson(), verifyInstalled: true);
     changes.add(null);
   });

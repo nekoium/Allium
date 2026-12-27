@@ -12,7 +12,13 @@ import 'platform.dart';
 
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController(this.store, this.platform) {
-    WidgetsBinding.instance.addObserver(this);
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    if (Platform.isAndroid) {
+      final state = binding.lifecycleState;
+      _active = state == AppLifecycleState.resumed;
+      _visible = _active || state == AppLifecycleState.inactive;
+    }
     pairing.addListener(_pairingChanged);
   }
   final CardStore store;
@@ -62,6 +68,36 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool _settingsVisible = false, _active = true;
+  bool _visible = true, _session = false, _folderBusy = false;
+  int _generation = 0;
+  bool get _canSync =>
+      !_closed && (!platform.isAndroid || _visible || _session);
+
+  Future<void> setBackgroundSession(bool start) async {
+    if (!platform.isAndroid || _closed) return;
+    if (start && (!_active || !store.config.hasActiveSync || _session)) return;
+    await platform.setBackgroundSession(start);
+  }
+
+  void _sessionChanged(bool running) {
+    if (_closed || _session == running) return;
+    final wasAllowed = _canSync;
+    _session = running;
+    _generation++;
+    if (_canSync != wasAllowed) {
+      unawaited(run(() => _queueConfiguration(false)));
+    } else if (running) {
+      unawaited(tick());
+    }
+  }
+
+  void _poll() {
+    if (_session && (_folderBusy || _lan?.transferring == true)) {
+      unawaited(run(platform.backgroundActivity));
+    }
+    unawaited(tick());
+  }
+
   String? _notifiedPairing;
   late final _notifications = NotificationBatcher((batch) {
     unawaited(run(() => platform.notifyCards(batch)));
@@ -127,31 +163,34 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _received = store.received.stream.listen(_notifications.add);
     _changes = store.changes.stream.listen((_) {
       notifyListeners();
-      unawaited(run(platform.updateBackgroundSync));
+      if (_session && !store.config.hasActiveSync) {
+        unawaited(run(() => setBackgroundSession(false)));
+      }
       if (!_busy) unawaited(tick());
     });
     _platformErrors = platform.errors.stream.listen(errors.add);
+    platform.backgroundChanged = _sessionChanged;
     await platform.initialize();
     await configureSync();
-    _timer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => unawaited(tick()),
-    );
   }
 
-  Future<void> forgetPeer(Peer peer) => _scheduleConfiguration(peer);
+  Future<void> configureSync() async {
+    if (_session) await setBackgroundSession(false);
+    await _queueConfiguration(true);
+  }
 
-  Future<void> configureSync() => _scheduleConfiguration(null);
+  Future<void> forgetPeer(Peer peer) => _queueConfiguration(false, peer);
 
-  Future<void> _scheduleConfiguration(Peer? revoke) {
+  Future<void> _queueConfiguration(bool save, [Peer? revoke]) {
+    _generation++;
     final next = (_configuration ?? Future<void>.value()).then(
-      (_) => _configureSync(revoke),
+      (_) => _configureSync(save, revoke),
     );
     _configuration = next.catchError((Object _) {});
     return next;
   }
 
-  Future<void> _configureSync(Peer? revoke) async {
+  Future<void> _configureSync(bool save, Peer? revoke) async {
     if (_closed) return;
     if (revoke != null) {
       try {
@@ -161,18 +200,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
           'Device still paired. Check local storage and try removing it again.',
         );
       }
+      if (_session) await setBackgroundSession(false);
     }
-    // Do not interrupt any transfers until revocation has committed.
-    await pairing.stop();
-    _lan?.removeListener(_syncChanged);
-    await _lan?.close();
+    _timer?.cancel();
+    final lan = _lan;
     _lan = null;
-    if (revoke == null) await store.saveConfig();
+    lan?.removeListener(_syncChanged);
+    await Future.wait([pairing.stop(), if (lan != null) lan.close()]);
+    if (save) await store.saveConfig();
+    if (!_canSync) return;
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
     if (store.config.mode == 'lan') {
       try {
         final lan = PeerSync(store)..pairingHandler = pairing.handle;
         await lan.start();
-        if (_closed) {
+        if (!_canSync) {
           await lan.close();
           return;
         }
@@ -187,15 +229,29 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> tick() async {
-    if (_busy || _closed) return;
+    if (_busy || !_canSync) return;
+    final generation = _generation;
+    bool cancelled() => !_canSync || generation != _generation;
     _busy = true;
     _syncRequested = false;
     try {
       await store.scan();
+      if (cancelled()) return;
+      var complete = false;
       if (store.config.mode == 'lan') {
-        await _lan?.sync();
+        final lan = _lan;
+        await lan?.sync();
+        complete = lan?.caughtUp == true;
       } else if (store.config.folder != null) {
-        await platform.syncSelectedFolder(store.config.folder!);
+        _folderBusy = true;
+        await platform.syncSelectedFolder(
+          store.config.folder!,
+          cancelled: cancelled,
+        );
+        complete = true;
+      }
+      if (complete && _session && !cancelled()) {
+        await setBackgroundSession(false);
       }
       _reportedFolderError = null;
     } catch (e) {
@@ -204,6 +260,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _reportedFolderError = e.toString();
       }
     } finally {
+      _folderBusy = false;
       _busy = false;
       if (_syncRequested && !_closed) unawaited(tick());
     }
@@ -219,16 +276,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasAllowed = _canSync;
     _active = state == AppLifecycleState.resumed;
-    unawaited(run(_updateDiscovery));
-    if (_active) {
-      unawaited(run(() => platform.updateBackgroundSync(force: true)));
-      unawaited(tick());
+    _visible = _active || state == AppLifecycleState.inactive;
+    if (wasAllowed != _canSync) {
+      unawaited(run(() => _queueConfiguration(false)));
+    } else if (_canSync) {
+      unawaited(run(_updateDiscovery));
+      if (_active) unawaited(tick());
     }
   }
 
   Future<void> close() async {
     _closed = true;
+    platform.backgroundChanged = null;
+    if (_session) await run(() => platform.setBackgroundSession(false));
     _copyReset?.cancel();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);

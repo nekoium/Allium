@@ -375,8 +375,7 @@ class AppConfig {
     this.mode = 'lan',
     List<Peer>? peers,
     this.notifications = true,
-    this.backgroundSync = false,
-    this.backgroundSyncChosen = false,
+    this.legacyBackgroundChoice,
     this.port = 9527,
     this.needsPairing = false,
     this.folder,
@@ -384,34 +383,20 @@ class AppConfig {
   bool needsPairing;
   String mode;
   List<Peer> peers;
-  bool notifications, backgroundSync, backgroundSyncChosen;
+  bool notifications;
+  // Historical intent only. A session is never serialized.
+  final bool? legacyBackgroundChoice;
   int port;
   String? folder;
 
   bool get hasActiveSync =>
       mode == 'lan' ? peers.isNotEmpty : folder != null && folder!.isNotEmpty;
 
-  bool autoEnableBackgroundSync() {
-    if (!backgroundSyncChosen &&
-        !backgroundSync &&
-        (peers.isNotEmpty || (folder != null && folder!.isNotEmpty))) {
-      backgroundSync = true;
-      return true;
-    }
-    return false;
-  }
-
-  void chooseBackgroundSync(bool enabled) {
-    backgroundSync = enabled;
-    backgroundSyncChosen = true;
-  }
-
   Map<String, dynamic> toJson() => {
     'mode': mode,
     'peers': peers.map((p) => p.toJson()).toList(),
     'notifications': notifications,
-    'backgroundSync': backgroundSync,
-    'backgroundSyncChosen': backgroundSyncChosen,
+    'legacyBackgroundChoice': ?legacyBackgroundChoice,
     'port': port,
     'needsPairing': needsPairing,
     'folder': folder,
@@ -420,8 +405,9 @@ class AppConfig {
     final config = AppConfig(
       mode: json['mode'] as String,
       notifications: json['notifications'] as bool,
-      backgroundSync: json['backgroundSync'] as bool? ?? false,
-      backgroundSyncChosen: json['backgroundSyncChosen'] as bool? ?? false,
+      legacyBackgroundChoice: json['backgroundSyncChosen'] == true
+          ? json['backgroundSync'] as bool?
+          : json['legacyBackgroundChoice'] as bool?,
       port: json['port'] as int,
       needsPairing: json['needsPairing'] == true,
       folder: json['folder'] as String?,

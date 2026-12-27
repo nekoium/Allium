@@ -29,8 +29,11 @@ Future<void> checkKeystore(CardStore store) async {
 }
 
 Future<void> checkFolder(CardStore store, Directory support) async {
+  final generation = await native.invokeMethod<int>('folderGeneration');
+  if (generation == null) throw StateError('No active folder pass');
   final folder = AndroidSyncFolder(
     'content://dev.nekoium.allium.lancheck.docs/tree/root',
+    generation,
   );
   final docs = Directory('${support.path}/fixture-docs');
   final config = File('${docs.path}/config.json');

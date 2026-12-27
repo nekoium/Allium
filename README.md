@@ -84,16 +84,16 @@ ZIP and APK downloads have SHA-256 checksum files. [Release downloads and notes]
 2. In **Nearby**, select **Pair** next to your device. Compare all six groups on both screens, then choose **Allow** on both devices. Upgrading from plaintext pairing requires one new pairing after both apps are updated; subsequent updates keep your identity. Nearby uses local broadcasts. If discovery cannot find your device, use **Show QR** on that device and scan it with Allium on Android. QR pairing still needs a reachable network path.
 3. Drop a file into the Windows inbox. Open Allium on Android and tap **Download** on its card.
 
-Windows can keep syncing in the tray. Android separates dismissible **Notifications** for new cards from the quiet foreground service for **Background sync**. Control them separately in Settings. Android permissions, battery restrictions and service time limits can interrupt delivery.
+Windows can keep syncing in the tray. On Android, sync normally runs while Allium is visible. To finish a transfer after leaving the app, tap **Settings → Background sync → Start**. Stop from Settings or the ongoing notification. Each [session](docs/ANDROID-SESSIONS.md) ends on completion, after a minute idle, or at 15 minutes at the latest. Android can end it sooner. Pairing, setup and previous preferences never start a session. Reopen Allium to catch up; unattended delivery is not guaranteed.
 
 <p align="center">
-  <a href="assets/readme/arrival.png"><img src="assets/readme/arrival.png" width="320" alt="Android shows the Riverwalk note and a separate silent Ready in background notification"></a>
-  <a href="assets/readme/background.png"><img src="assets/readme/background.png" width="320" alt="Ready in background remains after dismissing the note"></a><br>
-  <sub>Swipe away the arrival notification without dismissing the background service notification.</sub>
+  <a href="docs/android-sessions/arrival.png"><img src="docs/android-sessions/arrival.png" width="320" alt="Android shows a file arrival separately from the silent sync notification"></a>
+  <a href="docs/android-sessions/shade.png"><img src="docs/android-sessions/shade.png" width="320" alt="Expanded background sync notification with Stop"></a><br>
+  <sub>New-card notifications are optional. Background sync needs its own visible notification.</sub>
 </p>
 
 <p align="center">
-  <a href="assets/readme/nearby.png"><img src="assets/readme/nearby.png" width="325" alt="Android Settings with separate notification and background switches, LAN / Tailscale, Nearby and QR controls"></a>
+  <a href="docs/android-sessions/after.png"><img src="docs/android-sessions/after.png" width="325" alt="Android Settings with Background sync Start, LAN / Tailscale, Nearby and QR controls"></a>
   <a href="assets/readme/folder.png"><img src="assets/readme/folder.png" width="325" alt="Syncthing selected with a folder picker awaiting a selection"></a>
 </p>
 
