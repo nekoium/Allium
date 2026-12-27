@@ -77,11 +77,16 @@ class _SettingsPageState extends State<SettingsPage>
     ),
   );
 
-  Future<void> _background(bool value) async {
-    setState(() => app.store.config.chooseBackgroundSync(value));
-    await app.store.saveConfig();
-    await app.platform.updateBackgroundSync();
-    if (mounted) await _readSystem();
+  bool changingSession = false;
+
+  Future<void> _background(bool start) async {
+    setState(() => changingSession = true);
+    try {
+      await app.run(() => app.setBackgroundSession(start));
+      if (mounted) await _readSystem();
+    } finally {
+      if (mounted) setState(() => changingSession = false);
+    }
   }
 
   Future<void> _readStartup() async {
@@ -206,10 +211,9 @@ class _SettingsPageState extends State<SettingsPage>
         (apple && system?['denied'] == true);
     final loading = (app.platform.isAndroid || apple) && system == null;
     final restricted = system?['restricted'] == true;
-    final stopped =
-        config.hasActiveSync &&
-        config.backgroundSync &&
-        system?['running'] == false;
+    final running = system?['running'] == true;
+    final hidden = system?['syncVisible'] == false;
+    final canStart = config.hasActiveSync && !loading && !restricted && !hidden;
     final pairing = app.pairing;
     final self = pairing.self;
     final pending = pairing.pending;
@@ -256,29 +260,38 @@ class _SettingsPageState extends State<SettingsPage>
         if (app.platform.isAndroid) ...[
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: Text('Background sync'),
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Background sync'),
+                      Text(
+                        running
+                            ? 'Syncing · Up to 15 minutes'
+                            : config.hasActiveSync
+                            ? 'One sync · Up to 15 minutes'
+                            : config.mode == 'lan'
+                            ? 'Pair a device first'
+                            : 'Choose a folder first',
+                        style: const TextStyle(color: secondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              Switch(
-                value:
-                    config.backgroundSync &&
-                    system != null &&
-                    !restricted &&
-                    !stopped,
-                onChanged: system == null || restricted || stopped
+              TextButton(
+                onPressed: changingSession || (!running && !canStart)
                     ? null
-                    : (value) => app.run(() => _background(value)),
+                    : () => _background(!running),
+                child: Text(running ? 'Stop' : 'Start'),
               ),
             ],
           ),
-          if (restricted || stopped)
-            _blocked(
-              restricted ? 'Restricted by Android' : 'Background sync stopped',
-              'background',
-            ),
+          if (hidden && !denied)
+            _blocked('Allow the sync notification', 'notifications'),
+          if (restricted) _blocked('Restricted by Android', 'background'),
         ],
         if (app.platform.isWindows) ...[
           Row(

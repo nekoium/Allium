@@ -177,7 +177,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       final link = find.text('Privacy policy');
-      await tester.ensureVisible(link);
+      // On a short screen the Settings list may not have built the last row yet.
+      await tester.scrollUntilVisible(
+        link,
+        180,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.pumpAndSettle();
       expect(calls, isEmpty);
       await tester.tap(link);

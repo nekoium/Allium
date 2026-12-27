@@ -385,6 +385,99 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  test(
+    'Android keeps one native ticket through pruning and drops stale passes',
+    () async {
+      final services = _AndroidServices(store);
+      const tree = 'content://fixture/tree/test';
+      int? generation = 7;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(native, (call) async {
+        if (call.method == 'folderGeneration') return generation;
+        final args = call.arguments as Map;
+        expect(args['tree'], tree);
+        calls.add('${call.method}:${args['generation']}');
+        if (call.method == 'list') return <String>[];
+        if (call.method == 'pruneAttachments') {
+          if (args['generation'] == 7) {
+            throw PlatformException(code: 'folder_cancelled');
+          }
+          if (args['generation'] == 10) throw PlatformException(code: 'files');
+        }
+        return null;
+      });
+      await services.syncSelectedFolder(tree);
+      expect(calls, ['list:7', 'read:7', 'write:7', 'pruneAttachments:7']);
+      calls.clear();
+      generation = null; // Hidden and no running session.
+      await services.syncSelectedFolder(tree);
+      generation = 9;
+      await services.syncSelectedFolder(tree, cancelled: () => true);
+      expect(calls, isEmpty);
+      await services.syncSelectedFolder(tree);
+      expect(calls, ['list:9', 'read:9', 'write:9', 'pruneAttachments:9']);
+      generation = 10;
+      await expectLater(
+        services.syncSelectedFolder(tree),
+        throwsA(isA<PlatformException>()),
+      );
+      await services.dispose();
+    },
+  );
+
+  testWidgets('Android Start and Stop are actions, never a saved switch', (
+    tester,
+  ) async {
+    var visible = false;
+    var running = false;
+    final commands = <bool>[];
+    store.config.peers.add(Peer('127.0.0.1:19477', 't' * 32));
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'systemState') {
+        return {
+          'notifications': true,
+          'syncVisible': visible,
+          'running': running,
+        };
+      }
+      if (call.method == 'backgroundSync') {
+        running = call.arguments == true;
+        commands.add(running);
+        return running;
+      }
+      return null;
+    });
+    app = AppController(store, _AndroidServices(store));
+    await tester.pumpWidget(AlliumApp(controller: app!));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Start'))
+          .onPressed,
+      isNull,
+    );
+    visible = true;
+    app!.platform.events.add('systemChanged');
+    await tester.pumpAndSettle();
+    expect(commands, isEmpty);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(commands, [true]);
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(commands, [true, false]);
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    running = false; // Native timeout or notification Stop.
+    app!.platform.events.add('systemChanged');
+    await tester.pumpAndSettle();
+    expect(find.text('Start'), findsOneWidget);
+    expect(commands, [true, false, true]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'Android permission and background restrictions update independently',
     (tester) async {
@@ -398,7 +491,7 @@ void main() {
           'running': true,
         },
       );
-      store.config.chooseBackgroundSync(true);
+      // The ongoing notification is independent of the card channel.
       app = AppController(store, _AndroidServices(store));
       await tester.pumpWidget(AlliumApp(controller: app!));
       await tester.tap(find.byTooltip('Settings'));
@@ -406,8 +499,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
-        [false, true],
+        [false],
       );
+      expect(find.text('Stop'), findsOneWidget);
       expect(find.text('Open settings'), findsOneWidget);
       notifications = true;
       restricted = true;
@@ -415,7 +509,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.widgetList<Switch>(find.byType(Switch)).map((s) => s.value),
-        [true, false],
+        [true],
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Stop'))
+            .onPressed,
+        isNotNull,
       );
       await tester.pumpWidget(const SizedBox());
     },

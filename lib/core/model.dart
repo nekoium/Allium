@@ -365,8 +365,7 @@ class AppConfig {
     this.mode = 'lan',
     List<Peer>? peers,
     this.notifications = true,
-    this.backgroundSync = false,
-    this.backgroundSyncChosen = false,
+    this.legacyBackgroundChoice,
     this.port = 9527,
     String? key,
     this.folder,
@@ -374,27 +373,14 @@ class AppConfig {
        key = key ?? _newKey();
   String mode, key;
   List<Peer> peers;
-  bool notifications, backgroundSync, backgroundSyncChosen;
+  bool notifications;
+  // Historical intent only. A session is never serialized.
+  final bool? legacyBackgroundChoice;
   int port;
   String? folder;
 
   bool get hasActiveSync =>
       mode == 'lan' ? peers.isNotEmpty : folder != null && folder!.isNotEmpty;
-
-  bool autoEnableBackgroundSync() {
-    if (!backgroundSyncChosen &&
-        !backgroundSync &&
-        (peers.isNotEmpty || (folder != null && folder!.isNotEmpty))) {
-      backgroundSync = true;
-      return true;
-    }
-    return false;
-  }
-
-  void chooseBackgroundSync(bool enabled) {
-    backgroundSync = enabled;
-    backgroundSyncChosen = true;
-  }
 
   static String _newKey() => base64Url.encode(
     List<int>.generate(24, (_) => Random.secure().nextInt(256)),
@@ -403,8 +389,7 @@ class AppConfig {
     'mode': mode,
     'peers': peers.map((p) => p.toJson()).toList(),
     'notifications': notifications,
-    'backgroundSync': backgroundSync,
-    'backgroundSyncChosen': backgroundSyncChosen,
+    'legacyBackgroundChoice': ?legacyBackgroundChoice,
     'port': port,
     'key': key,
     'folder': folder,
@@ -413,8 +398,9 @@ class AppConfig {
     final config = AppConfig(
       mode: json['mode'] as String,
       notifications: json['notifications'] as bool,
-      backgroundSync: json['backgroundSync'] as bool? ?? false,
-      backgroundSyncChosen: json['backgroundSyncChosen'] as bool? ?? false,
+      legacyBackgroundChoice: json['backgroundSyncChosen'] == true
+          ? json['backgroundSync'] as bool?
+          : json['legacyBackgroundChoice'] as bool?,
       port: json['port'] as int,
       key: json['key'] as String,
       folder: json['folder'] as String?,
