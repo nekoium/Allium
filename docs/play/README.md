@@ -4,7 +4,11 @@ App: **Allium** (`dev.nekoium.allium`) · Developer: **nekoium**
 
 Privacy policy URL: https://github.com/nekoium/Allium/blob/main/PRIVACY.md
 
-Use this exact URL in the listing and **Settings → Privacy policy**. [Policy source](../../PRIVACY.md) · [Data safety worksheet](DATA-SAFETY.md). Not a submission. [Public inquiries](https://github.com/nekoium/Allium/issues) require a GitHub account to post. Do not request sensitive information there. A confidential support address is not confirmed.
+Use this exact URL in the listing and **Settings → Privacy policy**. [Policy source](../../PRIVACY.md) · [Data safety worksheet](DATA-SAFETY.md). Not a submission.
+
+Private inquiries and data deletion requests: [nekopticon@gmail.com](mailto:nekopticon@gmail.com). Never post private information on [public Issues](https://github.com/nekoium/Allium/issues).
+
+Pending verification only: `https://nekoium.com/privacy/allium/`. Keep the GitHub URL until the new page is live and its content and signed-out access have been verified.
 
 ## Installed builds
 
@@ -41,6 +45,6 @@ Verified on the phone browser via the navigation response status, final URL, log
 
 ## Before release
 
-- Recheck the updated text at the canonical URL after it reaches `main`. Confirm host availability in intended regions, a confidential inquiry route and [Play User Data](https://support.google.com/googleplay/android-developer/answer/10144311) requirements. A public GET from one environment doesn't establish universal accessibility or approval.
+- Recheck the updated text at the canonical URL after it reaches `main`. Confirm host availability in intended regions and [Play User Data](https://support.google.com/googleplay/android-developer/answer/10144311) requirements. A public GET from one environment doesn't establish universal accessibility or approval.
 - Reconcile the [worksheet](DATA-SAFETY.md) with every actual Play artifact and applicable active version. Check signed release manifests, OEM restore, SDK behavior and disclosures. No final Play build, listing or track inventory was reviewed.
 - Repeat the link check with the release candidate on physical hardware, including narrow widths, large text, alternate handlers and no browser. `flutter test --no-pub test/widget_test.dart --plain-name 'privacy policy'` covers mocked failures, not these device cases. Include matching final [client captures](../DESIGN.md#release-screenshots) in release notes.
