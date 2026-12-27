@@ -2,6 +2,8 @@
 
 Android release APKs use a dedicated Allium signing key, never the Android debug key. Keep the keystore and its passwords outside the repository and maintain a private backup. Losing the key prevents updates to installed release APKs.
 
+All channels use the [same offline QR scanner](ANDROID-SCANNER.md). Check its runtime dependencies and packaged APK before distribution.
+
 ## Local builds
 
 Use Flutter 3.50.1, Java 25 and Android SDK 37 with this repository's pinned Gradle configuration. Set these environment variables in the build process from your private credential store:
