@@ -1,6 +1,6 @@
 # Isolated Linux rehearsal
 
-These are upstream packaging experiments, not F-Droid CI or approval. The disabled metadata targets the #60 merge, **not** a release. The #48 probe used unmerged `de26377eae2696b32a9ce0002f5acfdd2de5f7fb` from PR #65. Its scanner and dependencies may still change. Repeat all checks on the selected integrated commit.
+These are upstream packaging experiments, not F-Droid CI or approval. The disabled metadata targets the #60 merge, **not** a release. PR #65 initially used hosted `qr_code_scanner_plus` (`de26377eae2696b32a9ce0002f5acfdd2de5f7fb`); the later probe instead uses patched source in the app repository. These unmerged candidates are not the recipe pin. Repeat all checks on the selected integrated commit.
 
 ## Toolchain receipts
 
@@ -11,6 +11,7 @@ Unprivileged WSL2 x86-64; disposable Linux home, SDK, caches and output on the L
 | Flutter Linux 3.50.1 / Dart 3.14.0 | `4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678` |
 | Temurin Linux x64 JDK 25.0.5.1+2 | `760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0` |
 | Gradle 9.5.0 binary distribution | `553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746` |
+| Android command-line tools 24.0 (`17093898`) | `c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3` |
 | Android platform 34 rev 3 | `16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3` |
 | Android platform 35 rev 2 | `0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0` |
 | Android platform 36 rev 2 | `37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e` |
@@ -20,6 +21,8 @@ Unprivileged WSL2 x86-64; disposable Linux home, SDK, caches and output on the L
 | Android CMake 3.22.1 | `9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869` |
 
 Verified Flutter, JDK and Gradle mirror downloads against SHA-256 from the [Flutter release index](https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json), [Adoptium API](https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=x64&image_type=jdk&os=linux) and [Gradle checksum](https://services.gradle.org/distributions/gradle-9.5.0-bin.zip.sha256), respectively. Mirrors used were Flutter China, Tsinghua and Huawei Cloud. For Android, checked the Google repository downloads against [Google's index](https://dl.google.com/android/repository/repository2-3.xml) (published SHA-1), then recorded SHA-256 locally. Confirmed Flutter Git HEAD `ae9b586f34a8443573f82ef57c3bf914a908cbf7` and engine revision `4d35714800b9266b6693a58e1225ecd7e9e45ed7`. Only the listed Android packages were selected. The JDK patch level differs from the Windows measurements.
+
+A raw 37.0 platform ZIP alone failed AGP resolution (`Failed to find target with hash string 'android-37.0'`). The isolated SDK needed `package.xml`. Provisioning just that target with `android --no-metrics --sdk="$ANDROID_HOME" sdk --ignore-outdated-xmls install 'platforms;android-37.0@2'` (Android CLI 1.1.17205650) produced an otherwise identical tree and resolved the error. Do not use blanket license acceptance.
 
 ## Source checks
 
@@ -36,9 +39,17 @@ The sole finding on each original export was `gzip file archive` at `tools/andro
 
 For PR #65, independently checked all 90 hosted Pub archive SHA-256 values against its committed lock (pub.dev or Flutter China mirror). Regenerating `inventory.py` in the probe changed only `mobile_scanner` → `qr_code_scanner_plus` 2.5.0. No candidate inventory replaces the baseline snapshot until integration.
 
+### Patched path dependency
+
+The newer unmerged probe `d054730cfdc7557b71daea5510fb1c1437eeb909` and its main refresh `17b438c8230ef49eefc114e8488382b17d4f4faf` have the same lock and scanner tree (`afeb4d52e1e59519eae25e309a2bbc9232b5c158`). Both passed disposable metadata lint and prepared checkout/export scans. Their prepared ZIP SHA-256 values were `9b2c01eda2942a258fbbf207e0e7ff1f5b1e5480c6e5f1f1b8269c0f27b88dc4` and `32283affc857a7b3bcbf4359445c981872b9b123d9cc071d9afe4865f9c9d83a`, respectively.
+
+- Compared the selected upstream files in the `qr_code_scanner_plus` 2.5.0 Pub archive (SHA-256 `f5565688d37aac4af50eb8374b3fb3f0866987b982f33bf05fcfe742af849312`) with the import at `65c596dee347d415537ce29c34d312fb199f44fc` per the candidate's `docs/ANDROID-SCANNER.md`: byte-identical. The local lifecycle changes affect `QRView.kt`, `QrActivityLifecycleCallbacks.kt`, `QRView.swift` and `qr_code_scanner.dart`. The upstream archive digest does **not** identify the patched tree.
+- Both regenerated inventories contain 89 hosted, five SDK and one local package. `inventory.py` recognizes only the reviewed relative path `third_party/qr_code_scanner_plus`, checks the name and version against its own manifest and pins the original Julius Canute BSD-2-Clause notice (`29ebfdaaffe25beb2bbeea9978fd11923376ff764bdced451a000d7523e8b4be`). Keep its copyright, conditions and disclaimer in source and in distributed notices. The app's MIT license does not replace it.
+- `flutter pub get --offline --enforce-lockfile` resolved the scanner to `../third_party/qr_code_scanner_plus`, not the hosted copy, in the `d054730c` probe. Lock SHA-256: `58e3f05a9e3695e6146f02e9089b122bd74de24f7bc8b0e31b7d003e5fd0e081` (checkout), `afc119081360ec1bf5558fb08cb565d714722671027f9cc27d1b93507f65f632` (CRLF export).
+
 ## Candidate build setup
 
-`flutter precache --android` and `flutter pub get --enforce-lockfile` succeeded in the disposable candidate environment. Flutter's own tool packages were preloaded against `packages/flutter_tools/pubspec.lock` (101 archive hashes) and resolved with `dart pub get --offline --enforce-lockfile` in that SDK subdirectory. The candidate checkout lock SHA-256 was `9546e1e71fe18f8da22692f44d6ac09a188d468e6af7886b663786cf86e3dfb3`. #49's CRLF export used `853b05fef8b37a4319ff8df8948bc0894bdc6b78a7679d8e88adf527fbb7ee03`, unchanged by `flutter pub get --offline --enforce-lockfile`.
+`flutter precache --android` and `flutter pub get --enforce-lockfile` succeeded in the initial `de26377e` environment. Flutter's own tool packages were preloaded against `packages/flutter_tools/pubspec.lock` (101 archive hashes) and resolved with `dart pub get --offline --enforce-lockfile` in that SDK subdirectory. The candidate checkout lock SHA-256 was `9546e1e71fe18f8da22692f44d6ac09a188d468e6af7886b663786cf86e3dfb3`. #49's CRLF export used `853b05fef8b37a4319ff8df8948bc0894bdc6b78a7679d8e88adf527fbb7ee03`, unchanged by `flutter pub get --offline --enforce-lockfile`.
 
 The offline verifier requires a separate dependency warm-up. In a disposable clone prepared as above, prefetch AGP 9.3.1 and Kotlin 2.4.20 from the project's repositories. Use `tools/android_verify/build.py`'s `export` and `prepare` on a fresh export. From its `android/` directory the online cache preparation command is:
 

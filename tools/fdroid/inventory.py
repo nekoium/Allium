@@ -23,6 +23,27 @@ def license_hint(text):
     return 'REVIEW'
 
 
+def scanner_notice(root, name, entry):
+    # This reviewed path is part of the pinned source tree, not a Pub archive.
+    relative = 'third_party/qr_code_scanner_plus'
+    desc = entry['description']
+    if (name != 'qr_code_scanner_plus' or desc.get('relative') is not True
+            or desc.get('path') != relative or entry['version'] != '2.5.0'):
+        raise ValueError(f'Review path dependency: {name}')
+    package = root / relative
+    manifest = package / 'pubspec.yaml'
+    notice = package / 'LICENSE'
+    if any(path.resolve(strict=True) != path for path in (manifest, notice)):
+        raise ValueError('Expected regular in-tree scanner files')
+    spec = yaml.safe_load(manifest.read_text(encoding='utf-8'))
+    if spec['name'] != name or spec['version'] != entry['version']:
+        raise ValueError('Scanner metadata differs from lock')
+    digest = hashlib.sha256(notice.read_bytes()).hexdigest()
+    if digest != '29ebfdaaffe25beb2bbeea9978fd11923376ff764bdced451a000d7523e8b4be':
+        raise ValueError('Review changed scanner notice')
+    return [relative, 'BSD-2-Clause', digest]
+
+
 def inventory(cache):
     packages = yaml.safe_load((ROOT / 'pubspec.lock').read_text())['packages']
     yield 'package\tversion\tdependency\tsource\tnotice_hint\tLICENSE_sha256'
@@ -32,6 +53,9 @@ def inventory(cache):
         fields = [name, version, entry['dependency']]
         if entry['source'] == 'sdk' and desc == 'flutter':
             yield '\t'.join(fields + ['flutter', 'SDK', '-'])
+            continue
+        if entry['source'] == 'path':
+            yield '\t'.join(fields + scanner_notice(ROOT, name, entry))
             continue
         if (entry['source'] != 'hosted' or desc['url'] != 'https://pub.dev'
                 or desc['name'] != name or not re.fullmatch(r'[a-z0-9_]+', name)
