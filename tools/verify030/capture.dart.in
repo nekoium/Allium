@@ -76,6 +76,28 @@ Future<void> main() async {
           await File('${dir.path}/$name').writeAsBytes(bytes.buffer.asUint8List(),flush:true);
           log('$name logical ${render.size} text $scale native $ratio pixels ${image.width} x ${image.height}');
           image.dispose();
+          if (scale == 2.0) {
+            Element? allow;
+            void visit(Element e) {
+              final widget = e.widget;
+              if (widget is Text && widget.data == 'Allow') allow = e;
+              e.visitChildren(visit);
+            }
+            visit(key.currentContext! as Element);
+            final scroll = Scrollable.of(allow!);
+            final position = scroll.position;
+            position.jumpTo(position.maxScrollExtent);
+            await WidgetsBinding.instance.endOfFrame;
+            final label = allow!.findRenderObject()! as RenderBox;
+            final viewport = scroll.context.findRenderObject()! as RenderBox;
+            final offset = label.localToGlobal(Offset.zero,ancestor:viewport);
+            check(offset.dy >= -0.5 && offset.dy + label.size.height <= viewport.size.height + 0.5, 'Allow outside pairing viewport');
+            log('$name Allow visible at scroll offset ${position.pixels}');
+            final scrolled = await render.toImage(pixelRatio:ratio);
+            final data = (await scrolled.toByteData(format:ui.ImageByteFormat.png))!;
+            await File('${dir.path}/end-$name').writeAsBytes(data.buffer.asUint8List(),flush:true);
+            scrolled.dispose();
+          }
         }
       }
     }

@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse v0.2.4^{commit})" = 9c6fdf21bd2a4c6185ce64947ca59347e9e79ecb
-          candidate=2c0a9e0b4269fb4b4643d326a2fae641ce4595f9
+          candidate=614692abc9c2e438d585be596bdc5a80ddd3f4ce
           git diff --exit-code "$candidate" -- lib test windows android pubspec.yaml pubspec.lock
           mkdir -p evidence
           export_root="$RUNNER_TEMP"
@@ -87,8 +87,10 @@ jobs:
         shell: pwsh
         run: |
           $flutter = "$PWD/.tools/flutter/bin/flutter.bat"
+          ./tools/Bootstrap.ps1 -Flutter $flutter
+          & "$PWD/.tools/flutter/bin/dart.bat" format --output=none --set-exit-if-changed lib test
+          if ($LASTEXITCODE) { throw 'failed: format' }
           foreach ($tool in 'analyze','test') {
-            if ($tool -eq 'analyze') { ./tools/Bootstrap.ps1 -Flutter $flutter }
             & $flutter $tool --no-pub
             if ($LASTEXITCODE) { throw "failed: $tool" }
           }
