@@ -1,0 +1,217 @@
+// Only compiled in disposable exports. No discovery, tray, clipboard or profile lookup.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:allium/controller.dart';
+import 'package:allium/core/model.dart';
+import 'package:allium/core/store.dart';
+import 'package:allium/core/sync.dart';
+import 'package:allium/platform.dart';
+import 'package:allium/ui/app.dart';
+import 'package:allium/ui/theme.dart';
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+import 'package:window_manager/window_manager.dart';
+
+const viewport = Size(380, 548);
+const total = 41943041, cut = 20971520;
+const title = 'Field recording.mp4';
+const offscreen = bool.fromEnvironment('OFFSCREEN');
+void check(bool value, String reason) {
+  if (!value) throw StateError(reason);
+}
+
+Future<void> main() async {
+  final env = Platform.environment;
+  if (!Platform.isWindows ||
+      (!offscreen &&
+          (env['RUNNER_ENVIRONMENT'] != 'github-hosted' ||
+              env['GITHUB_REPOSITORY'] != 'nekoium/Allium')))
+    exit(2);
+  final root = Directory(env['VERIFY_PROFILE']!);
+  if (root.existsSync()) exit(3);
+  root.createSync(recursive: true);
+  var step = 'init';
+  var frameError = false;
+  FlutterError.onError = (_) => frameError = true;
+  try {
+    final binding = WidgetsFlutterBinding.ensureInitialized();
+    if (!offscreen) {
+      await windowManager.ensureInitialized();
+      await windowManager.setAsFrameless();
+      await windowManager.setSize(const Size(400, 600));
+    }
+    step = 'stores';
+    CardStore store(String name) => CardStore(
+      Directory('${root.path}/$name'),
+      const Uuid().v4(),
+      clock: () =>
+          DateTime(2026, 1, 7, 14, 32).millisecondsSinceEpoch.toDouble(),
+    );
+    final sender = store('source'), receiver = store('target');
+    await sender.open();
+    await receiver.open();
+    final sample = File('${root.path}/$title');
+    final handle = await sample.open(mode: FileMode.write);
+    await handle.truncate(total);
+    await handle.close();
+    final card = await sender.addAttachment(sample, confirmedSize: total);
+    final name = card.file!;
+    check(card.size == total && card.name == title, 'sample');
+    step = 'tls';
+    // Pinned loopback server serves genuine metadata and cuts a full-length
+    // response short. No receiver progress, journal or retry state is seeded.
+    final server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      sender.identity.context,
+    );
+    final token = const Uuid().v4();
+    final sent = Completer<void>();
+    var requests = 0;
+    server.listen((request) async {
+      try {
+        check(
+          request.headers.value(HttpHeaders.authorizationHeader) ==
+              'Bearer $token',
+          'authorization',
+        );
+        final response = request.response;
+        if (request.uri.path == '/v1/records') {
+          await request.drain<void>();
+          for (final header in [
+            'x-allium-files',
+            'x-allium-large-files',
+            'x-allium-resume',
+          ]) {
+            response.headers.set(header, '1');
+          }
+          response.headers.contentType = ContentType.json;
+          response.write(
+            jsonEncode(request.method == 'GET' ? [card.toJson()] : []),
+          );
+          await response.close();
+          return;
+        }
+        check(
+          request.method == 'GET' &&
+              request.uri.path == '/v1/files/$name' &&
+              ++requests == 1,
+          'file request',
+        );
+        response.contentLength = total;
+        response.persistentConnection = false;
+        final socket = await response.detachSocket();
+        await socket.addStream(sender.attachmentFile(name).openRead(0, cut));
+        await socket.flush();
+        await socket.close();
+        sent.complete();
+      } catch (_) {
+        if (!sent.isCompleted) sent.completeError(StateError('peer'));
+      }
+    });
+    receiver.config.peers.add(
+      Peer('127.0.0.1:${server.port}', token, pin: sender.identity.pin),
+    );
+    final sync = PeerSync(receiver);
+    final controller = AppController(receiver, PlatformServices(receiver))
+      ..attachFixture(sync);
+    final interrupted = Completer<void>();
+    sync.addListener(() {
+      if (sync.retrying(name) &&
+          sync.progress(name) == null &&
+          !interrupted.isCompleted)
+        interrupted.complete();
+    });
+    step = 'transfer';
+    await Future.wait([sync.sync(), sent.future, interrupted.future])
+        .timeout(const Duration(seconds: 60));
+    step = 'checkpoint';
+    final received = receiver.cards.single;
+    final partial = receiver.partial(received);
+    check(
+      requests == 1 &&
+          received.file == name &&
+          receiver.pending(received) &&
+          !await receiver.attachmentFile(name).exists() &&
+          await partial.data.length() == cut &&
+          await partial.recover(() => false) == cut &&
+          controller.retrying(name),
+      'checkpoint',
+    );
+    step = 'frame';
+    final key = GlobalKey();
+    runApp(
+      Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox.fromSize(
+          size: viewport,
+          child: RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: alliumTheme(),
+              builder: (c, w) => MediaQuery(
+                data: MediaQuery.of(c).copyWith(
+                  size: viewport,
+                  textScaler: TextScaler.noScaling,
+                  padding: EdgeInsets.zero,
+                  viewInsets: EdgeInsets.zero,
+                  viewPadding: EdgeInsets.zero,
+                ),
+                child: w!,
+              ),
+              home: InboxPage(controller: controller),
+            ),
+          ),
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await binding.endOfFrame;
+    final context = key.currentContext!;
+    final render = context.findRenderObject()! as RenderRepaintBoundary;
+    check(render.size == viewport && !frameError, 'layout');
+    final texts = <String>[];
+    void inspect(Element element) {
+      final widget = element.widget;
+      if (widget is Text) texts.add(widget.data ?? '');
+      element.visitChildren(inspect);
+    }
+
+    context.visitChildElements(inspect);
+    final before = env['STAGE'] == 'before';
+    step = 'status';
+    check(
+      texts.contains(before ? 'Retrying…' : 'Paused · 20 / 40 MiB') &&
+          controller.progress(name) == (before ? null : cut),
+      'status',
+    );
+    step = 'png';
+    final image = await render.toImage(pixelRatio: 2);
+    final data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+    check(
+      image.width == 760 &&
+          image.height == 1096 &&
+          data.getUint32(16) == 760 &&
+          data.getUint32(20) == 1096 &&
+          !frameError,
+      'dimensions',
+    );
+    await File('${root.path}/frame.png')
+        .writeAsBytes(data.buffer.asUint8List(), flush: true);
+    image.dispose();
+    await server.close(force: true);
+    await sync.close();
+    await receiver.close();
+    await sender.close();
+    exit(0);
+  } catch (error) {
+    File('${root.path}/failure')
+        .writeAsStringSync('$step ${error.runtimeType}', flush: true);
+    exit(1);
+  }
+}

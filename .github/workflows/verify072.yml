@@ -1,0 +1,90 @@
+name: Allium 72 isolated Windows comparison
+on:
+  push:
+    branches: [nekoium/verify-072-windows]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'nekoium/Allium' && github.event.repository.private == false && github.ref == 'refs/heads/nekoium/verify-072-windows'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - name: Require a standard GitHub-hosted runner
+        shell: bash
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Verify inputs and export isolated trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=5b74a7914d2f053429b8d22440a5b49570f148c3
+          after=2df90733671f53d92f332dc5f83c9f7afbd650dd
+          test "$(git rev-parse HEAD^)" = "$after"
+          test "$(git rev-parse v0.3.0^{commit})" = 011c7b61f48b9e696d500218a1f2581094dbdf19
+          git diff --exit-code v0.3.0 "$before" -- lib windows assets pubspec.yaml pubspec.lock
+          git merge-base --is-ancestor "$before" "$after"
+          git diff --exit-code "$after" HEAD -- . ':!.github/workflows/verify072.yml' ':!tools/verify072/capture.dart.in'
+          git diff --exit-code "$before" "$after" -- windows tools/Bootstrap.ps1 pubspec.lock .github/workflows
+          root=$(cygpath -u "$RUNNER_TEMP")
+          mkdir evidence
+          for stage in before after; do
+            ref=${!stage}
+            mkdir "$root/$stage"
+            git archive "$ref" | tar xf - -C "$root/$stage"
+            cp tools/verify072/capture.dart.in "$root/$stage/lib/verify072.dart"
+            # Bind the real receiver without enabling production discovery or polling.
+            printf '\nextension FixtureLan on AppController { void attachFixture(PeerSync lan) { _lan = lan; lan.addListener(_syncChanged); } }\n' >> "$root/$stage/lib/controller.dart"
+          done
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          test "$(git -C .tools/flutter rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+      - name: Render the interrupted transfer inside each debug client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $flutter = "$PWD/.tools/flutter/bin/flutter.bat"
+          $out = "$PWD/evidence"
+          $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
+          & $flutter --version
+          if ($LASTEXITCODE) { throw 'Flutter unavailable' }
+          foreach ($stage in 'before','after') {
+            Push-Location "$env:RUNNER_TEMP/$stage"
+            try {
+              $env:STAGE = $stage
+              $env:VERIFY_PROFILE = "$env:RUNNER_TEMP/profile-$stage"
+              ./tools/Bootstrap.ps1 -Flutter $flutter
+              & $flutter build windows --debug --no-pub --target lib/verify072.dart
+              if ($LASTEXITCODE) { throw "Build failed: $stage" }
+              $info = [Diagnostics.ProcessStartInfo]::new("$PWD/build/windows/x64/runner/Debug/allium.exe")
+              $info.UseShellExecute = $false
+              $info.CreateNoWindow = $true
+              $info.WorkingDirectory = $PWD.Path
+              $info.ArgumentList.Add('--startup')
+              $client = [Diagnostics.Process]::Start($info)
+              if (!$client.WaitForExit(120000)) { $client.Kill(); throw 'Client timeout' }
+              if ($client.ExitCode) {
+                if (Test-Path "$env:VERIFY_PROFILE/failure") { Get-Content "$env:VERIFY_PROFILE/failure" }
+                throw "Capture failed: $stage"
+              }
+              $png = "$env:VERIFY_PROFILE/frame.png"
+              $bytes = [IO.File]::ReadAllBytes($png)
+              if ([Convert]::ToHexString([byte[]]$bytes[0..23]) -ne '89504E470D0A1A0A0000000D49484452000002F800000448') { throw 'Invalid PNG dimensions' }
+              Copy-Item $png "$out/$stage-windows.png"
+              Add-Content "$out/dimensions.txt" "$stage Windows client RepaintBoundary 380x548 logical text=1.0 render=2.0 PNG=760x1096"
+            } finally { Pop-Location }
+          }
+          if ((Get-FileHash "$out/before-windows.png").Hash -eq (Get-FileHash "$out/after-windows.png").Hash) { throw 'Identical frames' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success() && runner.environment == 'github-hosted'
+        with:
+          name: windows-072-comparison
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            evidence/before-windows.png
+            evidence/after-windows.png
+            evidence/dimensions.txt
