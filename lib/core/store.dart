@@ -378,18 +378,20 @@ class CardStore {
     return card;
   });
 
-  Future<void> addLargeImage(
+  Future<CardRecord> addLargeImage(
     List<int> bytes,
     String name, {
     String? sourceName,
+    void Function()? activity,
   }) async {
     final staging = Directory(p.join(directory.path, 'staging'));
     await staging.create(recursive: true);
     final temp = File(p.join(staging.path, '${const Uuid().v4()}.tmp'));
     try {
       await space.run(directory, bytes.length, (_) => temp.writeAsBytes(bytes));
-      await addAttachment(
+      return await addAttachment(
         temp,
+        activity: activity,
         name: name,
         staged: true,
         confirmedSize: bytes.length,

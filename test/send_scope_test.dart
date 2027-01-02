@@ -125,8 +125,9 @@ void main() {
       for (final name in ['files', 'large-files', 'resume']) {
         req.headers.set('x-allium-$name', '1');
       }
-      if (offset != null)
+      if (offset != null) {
         req.headers.set(HttpHeaders.rangeHeader, 'bytes=$offset-');
+      }
       if (method == 'POST') {
         req.write(jsonEncode(b.cards.map((c) => c.toJson()).toList()));
       }
@@ -223,6 +224,36 @@ void main() {
     },
   );
 
+  test('manual pass waits through an offer-only peer and resumes without reverse traffic', () async {
+    scope.ids.clear();
+    scope.preparing++;
+    await a.delete(selected.id);
+    final pending = await b.addAttachment(
+      await file.writeAsBytes([1], mode: FileMode.append),
+      confirmedSize: _size + 1,
+    );
+    for (var n = 0; n < 2; n++) {
+      await rx.sync();
+      expect(rx.errors, isEmpty);
+      expect(rx.caughtUp, isFalse);
+      expect(rx.transferring, isFalse);
+      expect(scope.progressed, isFalse);
+      expect(a.cards, isEmpty);
+    }
+    final port = tx.port;
+    await tx.close();
+    tx = PeerSync(a);
+    await tx.start(address: InternetAddress.loopbackIPv4, port: port);
+    await rx.sync();
+    while (rx.transferring || tx.transferring) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await rx.sync();
+    expect(rx.caughtUp, isTrue);
+    expect(a.pending(pending), isFalse);
+    expect(await a.attachmentFile(pending.file!).length(), pending.size);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   if (_slow) {
     for (final push in [true, false]) {
       test(
@@ -245,7 +276,13 @@ void main() {
             }
             scope.progressed = false;
             expect(idle.elapsed.inSeconds, lessThan(60));
-            expect(tx.caughtUp, isFalse);
+            // Publication can finish during the awaited exchange, in particular
+            // when a PUT's early 202 is followed by the verified receipt.
+            if (b.pending(selected)) {
+              expect(tx.caughtUp, isFalse);
+            } else if (tx.caughtUp) {
+              expect(await b.attachmentFile(selected.file!).length(), _size);
+            }
             await Future<void>.delayed(const Duration(seconds: 2));
           }
           expect(elapsed.elapsed.inSeconds, greaterThan(60));

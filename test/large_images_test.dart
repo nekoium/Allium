@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:allium/core/model.dart';
 import 'package:allium/core/store.dart';
+import 'package:allium/core/space.dart';
 import 'package:allium/core/sync.dart';
 import 'package:allium/platform.dart';
 import 'package:crypto/crypto.dart';
@@ -13,6 +14,12 @@ import 'package:uuid/uuid.dart';
 
 import 'import_background_test.dart' show bmp;
 import 'lan_fixture.dart';
+
+class _Android extends PlatformServices {
+  _Android(super.store);
+  @override
+  bool get isAndroid => true;
+}
 
 // A real 24-bit, row-aligned image, not a padded signature.
 Uint8List largeBmp({int width = 3072, int height = 2304}) {
@@ -106,6 +113,42 @@ void main() {
     expect(prompts.single.$2, greaterThan(maxFileBytes));
     expect(sender.cards, isEmpty);
   });
+
+  test(
+    'Android image Send opens one pass; cancel and import failure are safe',
+    () async {
+      final bytes = largeBmp();
+      final started = <SendScope>[];
+      final finished = <CardRecord?>[];
+      final mobile = _Android(sender)
+        ..confirmLarge = platform.confirmLarge
+        ..beginSend = () async {
+          final scope = SendScope(sender.config.peers);
+          started.add(scope);
+          return scope;
+        }
+        ..finishSend = (scope, card) {
+          expect(scope, same(started.last));
+          finished.add(card);
+        };
+      addTearDown(mobile.dispose);
+      await mobile.importClipboardImage(bytes);
+      expect(started, isEmpty);
+      approve = true;
+      await mobile.importClipboardImage(bytes);
+      expect(started, hasLength(1));
+      expect(finished.single?.id, sender.cards.single.id);
+      sender.space.available = (_) async => 0;
+      await expectLater(
+        mobile.importClipboardImage(bytes),
+        throwsA(isA<LowSpace>()),
+      );
+      expect(started, hasLength(2));
+      expect(finished, hasLength(2));
+      expect(finished.last, isNull);
+      expect(prompts, hasLength(3));
+    },
+  );
 
   test(
     'Windows paste cancel sends nothing; confirm sends one verified image',

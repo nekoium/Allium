@@ -909,6 +909,15 @@ class PeerSync extends ChangeNotifier {
     try {
       connection = await _connect(peer);
       final incoming = connection.incoming;
+      if (connection.offerOnly) {
+        // This peer is reachable but cannot accept our half of an exchange.
+        // Waiting for its next normal pass must not renew the idle watchdog.
+        _awaitingPublication = true;
+        if (sendOnly != null) {
+          _synced(peer, connection);
+          return;
+        }
+      }
       if (sendOnly != null) {
         // A scoped session only consumes acknowledgements. In particular, do
         // not fetch images, pull files or merge unrelated records from GET.

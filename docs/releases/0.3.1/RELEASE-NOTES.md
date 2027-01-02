@@ -15,6 +15,12 @@ If you are stuck on an older version, keep both apps open on the same network. L
 
 You can now see and stop a confirmed send from the notification shade after leaving the app.
 
+| Before · 0.3.0 | After · 0.3.1 |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/before-android.png" width="300" alt="After Home, the old app has stopped sending and has no transfer notification"> | <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/after-android.png" width="300" alt="After Home, Sending files is visible with a Stop action"> |
+
+*Android 16 emulator, same 360 × 720 logical display, 720 × 1440 PNG and default text scale. Both debug clients show the notification shade after Home during a synthetic 40 MiB send, without a manual Start.*
+
 ## Windows
 
 If the connection drops, you can see how much was written instead of just a retry message.

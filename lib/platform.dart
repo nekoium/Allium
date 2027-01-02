@@ -296,14 +296,9 @@ class PlatformServices with WindowListener, TrayListener {
         if (error.message != 'Unsupported image') rethrow;
       }
     }
-    // Only the explicit large-file Send confirmation authorizes this pass.
-    // Promote before hashing, while the initiating Activity is still visible.
-    final scope = isAndroid && length > maxFileBytes
-        ? await beginSend?.call()
-        : null;
-    CardRecord? card;
-    try {
-      card = await store.addAttachment(
+    await _saveApproved(
+      length,
+      (activity) => store.addAttachment(
         file,
         imagePreview: isImage,
         imageName: original,
@@ -311,8 +306,23 @@ class PlatformServices with WindowListener, TrayListener {
         timestamp: started,
         confirmedSize: length > maxFileBytes ? length : null,
         staged: staged,
-        activity: scope?.activity,
-      );
+        activity: activity,
+      ),
+    );
+  }
+
+  // Only the explicit large-file Send confirmation authorizes this pass.
+  // Promote before hashing, while the initiating Activity is still visible.
+  Future<void> _saveApproved(
+    int length,
+    Future<CardRecord> Function(void Function()? activity) save,
+  ) async {
+    final scope = isAndroid && length > maxFileBytes
+        ? await beginSend?.call()
+        : null;
+    CardRecord? card;
+    try {
+      card = await save(scope?.activity);
     } finally {
       if (scope != null) finishSend?.call(scope, card);
     }
@@ -348,7 +358,15 @@ class PlatformServices with WindowListener, TrayListener {
     // Even a smaller BMP can expand past the threshold during conversion.
     final png = p.setExtension(name, '.png');
     if (await _approve(png, normalized.length)) {
-      await store.addLargeImage(normalized, png, sourceName: sourceName);
+      await _saveApproved(
+        normalized.length,
+        (activity) => store.addLargeImage(
+          normalized,
+          png,
+          sourceName: sourceName,
+          activity: activity,
+        ),
+      );
     }
   }
 
@@ -366,7 +384,10 @@ class PlatformServices with WindowListener, TrayListener {
       if (bytes[0] == 0x42 && bytes[1] == 0x4d) name = '$name.bmp';
     }
     if (await _approve(name, bytes.length)) {
-      await store.addLargeImage(bytes, name);
+      await _saveApproved(
+        bytes.length,
+        (activity) => store.addLargeImage(bytes, name, activity: activity),
+      );
     }
   }
 
