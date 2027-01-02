@@ -1,0 +1,91 @@
+name: Allium 0.3.0 isolated client checks
+on:
+  push:
+    branches: [nekoium/verify-0.3.0]
+permissions:
+  contents: read
+jobs:
+  clients:
+    if: github.repository == 'nekoium/Allium'
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: runner.os == 'Linux'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Export v0.2.4, private-build equivalent and build 11 sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse v0.2.4^{commit})" = 9c6fdf21bd2a4c6185ce64947ca59347e9e79ecb
+          candidate=2c0a9e0b4269fb4b4643d326a2fae641ce4595f9
+          git diff --exit-code "$candidate" -- lib test windows android pubspec.yaml pubspec.lock
+          mkdir -p evidence
+          for stage in before ten after; do
+            ref=$candidate
+            if [ "$stage" = before ]; then ref=v0.2.4; fi
+            mkdir "$RUNNER_TEMP/$stage"
+            git archive "$ref" | tar xf - -C "$RUNNER_TEMP/$stage"
+            echo "$stage $(git rev-parse "$ref^{commit}")" >> evidence/builds.txt
+          done
+          node tools/verify030/prepare.cjs
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git .tools/flutter
+          git -C .tools/flutter rev-parse HEAD >> evidence/builds.txt
+      - name: Windows real clients and protected-state migration
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $flutter = "$PWD/.tools/flutter/bin/flutter.bat"
+          $env:VERIFY_PROFILE = "$env:RUNNER_TEMP/profile030"
+          $out = "$PWD/evidence"
+          & $flutter --version
+          foreach ($stage in 'before','ten','after') {
+            Push-Location "$env:RUNNER_TEMP/$stage"
+            try {
+              ./tools/Bootstrap.ps1 -Flutter $flutter
+              & $flutter build windows --debug --no-pub --target lib/verify030.dart "--dart-define=STAGE=$stage"
+              if ($LASTEXITCODE) { throw "build failed: $stage" }
+              $info = [Diagnostics.ProcessStartInfo]::new("$PWD/build/windows/x64/runner/Debug/allium.exe")
+              $info.UseShellExecute = $false
+              $info.CreateNoWindow = $true
+              $info.WorkingDirectory = $PWD.Path
+              $p = [Diagnostics.Process]::Start($info)
+              if (!$p.WaitForExit(120000)) { $p.Kill(); throw 'client timeout' }
+              Copy-Item "$env:VERIFY_PROFILE/shots/$stage" $out -Recurse
+              $report = Get-Content "$out/$stage/results.txt"
+              $report
+              if ($p.ExitCode -ne 0 -or $report -notcontains 'DONE') { throw "client failed: $stage" }
+            } finally { Pop-Location }
+          }
+      - name: Android real clients and in-place debug APK updates
+        if: runner.os == 'Linux'
+        run: bash tools/verify030/android.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && runner.environment == 'github-hosted'
+        with:
+          name: verified-client-${{ runner.os }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Candidate host suite
+        if: always() && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $flutter = "$PWD/.tools/flutter/bin/flutter.bat"
+          foreach ($tool in 'analyze','test') {
+            if ($tool -eq 'analyze') { ./tools/Bootstrap.ps1 -Flutter $flutter }
+            & $flutter $tool --no-pub
+            if ($LASTEXITCODE) { throw "failed: $tool" }
+          }

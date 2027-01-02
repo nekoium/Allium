@@ -1,0 +1,87 @@
+// Disposable hosted debug entrypoint, never built into release packages.
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:allium/controller.dart';
+import 'package:allium/core/model.dart';
+import 'package:allium/core/pairing.dart';
+import 'package:allium/core/store.dart';
+import 'package:allium/platform.dart';
+import 'package:allium/ui/app.dart';
+import 'package:allium/ui/theme.dart';
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:window_manager/window_manager.dart';
+
+const stage = String.fromEnvironment('STAGE');
+const localId = 'ace36940-bc28-4a10-8eab-5ddb7043e6cb';
+const peerId = 'd6cb0958-cac1-4b68-b7a3-a670bda836b2';
+const sample = 'Walk by the river';
+class SamplePairing extends PairingService {
+  SamplePairing(CardStore store) : super(store, onError: (e) => throw e);
+  @override
+  final PairingSession pending = PairingSession(
+    DeviceInfo(peerId, 'River', ['192.0.2.8'], 9527 /*PIN*/),
+    'x'*32, 'y'*32, true, DateTime.now().add(const Duration(minutes: 2)) /*LOCAL*/);
+}
+class SampleController extends AppController {
+  SampleController(super.store, super.platform);
+  @override
+  late final PairingService pairing = SamplePairing(store);
+}
+void check(bool ok, String label) { if (!ok) throw StateError(label); }
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final android = Platform.isAndroid;
+  final root = android ? await getApplicationSupportDirectory() : Directory(Platform.environment['VERIFY_PROFILE']!);
+  final dir = Directory('${root.path}/shots/$stage');
+  await dir.create(recursive: true);
+  void log(String message) => File('${dir.path}/results.txt').writeAsStringSync('$message\n', mode:FileMode.append,flush:true);
+  var errors = 0;
+  FlutterError.onError = (error) {errors++; log('FRAME ERROR ${error.exceptionAsString()}');};
+  try {
+    final store = CardStore(Directory('${root.path}/migration'),localId);
+    await store.open();
+    final marker = File('${root.path}/previous-pin');
+    /*MIGRATE*/
+    await store.close();
+    log('Migration stage $stage passed');
+    if (stage != 'ten') {
+      if (!android) {
+        await windowManager.ensureInitialized();
+        await windowManager.setAsFrameless();
+        await windowManager.setSize(const Size(400,600));
+      }
+      final uiStore = CardStore(Directory('${root.path}/scene-$stage'),localId);
+      await uiStore.open();
+      final controller = SampleController(uiStore,PlatformServices(uiStore));
+      for (final size in android ? [const Size(360,800),const Size(320,710)] : [const Size(380,548),const Size(340,400)]) {
+        for (final scale in [1.0,2.0]) {
+          final key = GlobalKey();
+          runApp(Align(alignment:Alignment.topLeft,child:SizedBox.fromSize(size:size,
+            child:RepaintBoundary(key:key,child:MaterialApp(
+              debugShowCheckedModeBanner:false,theme:alliumTheme(),
+              builder:(c,w)=>MediaQuery(data:MediaQuery.of(c).copyWith(
+                size:size,textScaler:TextScaler.linear(scale),padding:EdgeInsets.zero,
+                viewPadding:EdgeInsets.zero,viewInsets:EdgeInsets.zero),child:w!),
+              home:InboxPage(controller:controller))))));
+          await Future.delayed(const Duration(milliseconds:1250));
+          await WidgetsBinding.instance.endOfFrame;
+          final render = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+          check(render.size == size, 'Unexpected viewport ${render.size}');
+          final ratio = size.width == 340 ? 3.0 : 2.0;
+          final image = await render.toImage(pixelRatio:ratio);
+          final bytes = (await image.toByteData(format:ui.ImageByteFormat.png))!;
+          final name = '${size.width.toInt()}-${scale.toInt()}.png';
+          await File('${dir.path}/$name').writeAsBytes(bytes.buffer.asUint8List(),flush:true);
+          log('$name logical ${render.size} text $scale native $ratio pixels ${image.width} x ${image.height}');
+          image.dispose();
+        }
+      }
+    }
+    check(errors == 0,'Flutter exceptions');
+    log('DONE');
+  } catch (e,stack) {log('ERROR $e\n$stack');}
+  await File('${dir.path}/finished').writeAsString('done',flush:true);
+  if (!android) exit(0);
+}
