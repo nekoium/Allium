@@ -15,6 +15,10 @@ If you are stuck on an older version, keep both apps open on the same network. L
 
 You can now see and stop a confirmed send from the notification shade after leaving the app.
 
+If you previously denied notification permission, keep Allium open in the foreground until this transfer finishes. You don’t need to cancel or resend the file.
+
+To restore background sending for future transfers, go to **Android Settings → Apps → Allium → Notifications**. Allow notifications again and make sure the **Background sync** channel is on. Allium’s in-app **Notifications** switch only controls alerts for incoming cards.
+
 | Before · 0.3.0 | After · 0.3.1 |
 | --- | --- |
 | <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/before-android.png" width="300" alt="After Home, the old app has stopped sending and has no transfer notification"> | <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/after-android.png" width="300" alt="After Home, Sending files is visible with a Stop action"> |
