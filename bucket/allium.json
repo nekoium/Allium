@@ -1,12 +1,12 @@
 {
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "A local-first temporary inbox for text and images across your devices.",
     "homepage": "https://github.com/nekoium/Allium",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/nekoium/Allium/releases/download/v0.3.0/Allium-0.3.0-windows-x64.zip",
-            "hash": "36079b40494a8a6fa56fb614df18550eae7ccfab5aacc3c837fff5d96ee3e3d3"
+            "url": "https://github.com/nekoium/Allium/releases/download/v0.3.1/Allium-0.3.1-windows-x64.zip",
+            "hash": "ed2408a6e243e3d5bd9029384bf439a3eb451b8bac29357e2703ba343fd309bc"
         }
     },
     "extract_dir": "Allium",
