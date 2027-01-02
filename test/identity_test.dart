@@ -202,8 +202,9 @@ void main() {
           return utf8.encode(legacy);
         }
         if (call.method == 'removeLegacyConfig') {
-          if (ticket != generation)
+          if (ticket != generation) {
             throw PlatformException(code: 'folder_cancelled');
+          }
           removed.add(ticket);
         }
         return null;
