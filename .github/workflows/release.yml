@@ -2,7 +2,8 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # v0.3.1 publishes the same artifacts reviewed after a manual main build.
+    tags: ['v*', '!v0.3.1']
   workflow_dispatch:
 
 permissions:

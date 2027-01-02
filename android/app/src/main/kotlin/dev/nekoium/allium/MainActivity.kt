@@ -170,7 +170,8 @@ class MainActivity : FlutterActivity() {
                             manager.getNotificationChannel("cards")?.importance != NotificationManager.IMPORTANCE_NONE),
                         "restricted" to getSystemService(ActivityManager::class.java).isBackgroundRestricted,
                         "syncVisible" to BackgroundSyncService.visible(this),
-                        "running" to BackgroundSyncService.running
+                        "running" to BackgroundSyncService.running,
+                        "sending" to BackgroundSyncService.sending
                     ))
                 } else if (call.method == "openSettings" || call.method == "openDownload") {
                     val download = call.method == "openDownload"
@@ -189,6 +190,12 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     } catch (_: Exception) {
                         result.error(if (download) "open" else "settings", null, null)
+                    }
+                } else if (call.method == "backgroundSend") {
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        BackgroundSyncService.start(this, result, send = true)
+                    } else {
+                        result.success(false)
                     }
                 } else if (call.method == "backgroundSync") {
                     if (call.arguments == true) {

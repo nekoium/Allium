@@ -18,34 +18,65 @@ const _large = 'x-allium-large-files';
 const _wanted = 'x-allium-want-file';
 const _resume = 'x-allium-resume';
 const _offset = 'x-allium-offset';
+const _written = 'x-allium-written';
+const _sendOnly = 'x-allium-send-only';
 const _legacyLimit =
     128 * 1024 * 1024; // v0.2.1 rejects the entire list above this.
 
 String _range(int offset, int size) => 'bytes $offset-${size - 1}/$size';
 
+// An OS or tunnel can buffer enough bytes to block a flush while the receiver
+// is still writing. Only a strictly increasing, authenticated count can renew it.
+Future<T> _untilIdle<T>(
+  Future<T> operation,
+  Duration gap,
+  ValueListenable<int>? written,
+) async {
+  var last = written?.value;
+  while (true) {
+    try {
+      return await operation.timeout(gap);
+    } on TimeoutException {
+      if (written == null || written.value == last) rethrow;
+      last = written.value;
+    }
+  }
+}
+
 // Flush with backpressure. A healthy stream never has an overall deadline.
-Future<void> _sendBytes(IOSink sink, File file, int offset) async {
+Future<void> _sendBytes(
+  IOSink sink,
+  File file,
+  int offset, [
+  void Function(int)? activity,
+  ValueListenable<int>? written,
+]) async {
   const gap = Duration(seconds: 30);
   final bytes = file.openRead(offset);
   if (sink is HttpResponse) {
     // Response flushes can succeed after a disconnect. Bind the source to
     // this response so socket cancellation and backpressure reach its reader.
-    sink.deadline = gap;
+    void refresh() => sink.deadline = gap;
+    refresh();
+    written?.addListener(refresh);
     try {
       await sink.addStream(
         bytes.map((chunk) {
           sink.deadline = gap;
+          activity?.call(offset += chunk.length);
           return chunk;
         }),
       );
     } finally {
+      written?.removeListener(refresh);
       sink.deadline = null;
     }
     return;
   }
   await for (final chunk in bytes.timeout(gap)) {
     sink.add(chunk);
-    await sink.flush().timeout(gap);
+    await _untilIdle(sink.flush(), gap, written);
+    activity?.call(offset += chunk.length);
   }
 }
 
@@ -76,10 +107,12 @@ class _PeerConnection {
   late List<CardRecord> incoming;
   bool supportsFiles = false, supportsLarge = false;
   bool resumable = false, transferring = false;
+  bool offerOnly = false, minimalAck = false;
   int offset = 0;
   bool accepts(int size) =>
       supportsLarge && (resumable || size <= _legacyLimit);
   String? wanted;
+  final written = <String, int>{};
 
   Future<HttpClientRequest> _open(String method, String path) async {
     // Legacy file and image requests can share the record-exchange socket.
@@ -96,8 +129,15 @@ class _PeerConnection {
     return req;
   }
 
-  Future<HttpClientResponse> _response(HttpClientRequest req) async {
-    final res = await req.close().timeout(const Duration(seconds: 5));
+  Future<HttpClientResponse> _response(
+    HttpClientRequest req, [
+    ValueListenable<int>? progress,
+  ]) async {
+    final res = await _untilIdle(
+      req.close(),
+      Duration(seconds: progress == null ? 5 : 30),
+      progress,
+    );
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw HttpException(
         res.statusCode == 401 ? 'Key rejected' : 'HTTP ${res.statusCode}',
@@ -136,6 +176,7 @@ class _PeerConnection {
     File file, {
     int? size,
     int offset = 0,
+    SendScope? scope,
   }) async {
     final length = await file.length();
     if (size == null ? length > maxFileBytes : length != size) {
@@ -146,10 +187,18 @@ class _PeerConnection {
     if (offset > 0) {
       req.headers.set(HttpHeaders.contentRangeHeader, _range(offset, length));
     }
-    await _sendBytes(req, file, offset);
-    await (await _response(req))
-        .drain<void>()
-        .timeout(const Duration(seconds: 5));
+    final progress = scope?.watch(peer.key, name);
+    await _sendBytes(
+      req,
+      file,
+      offset,
+      scope?.outgoing(peer.key, name),
+      progress,
+    );
+    await (await _response(
+      req,
+      progress,
+    )).drain<void>().timeout(const Duration(seconds: 5));
   }
 
   Future<List<int>> request(
@@ -157,8 +206,11 @@ class _PeerConnection {
     String path, {
     List<int>? body,
     int limit = maxMetadataBytes,
+    bool scoped = false,
   }) async {
     final req = await _open(method, path);
+    if (scoped) req.headers.set(_sendOnly, '1');
+    if (scoped && method == 'POST') req.headers.set(_written, '1');
     if (body != null) {
       req.headers.contentType = ContentType.json;
       req.contentLength = body.length;
@@ -166,11 +218,22 @@ class _PeerConnection {
     }
     final res = await _response(req);
     if (method == 'GET' && path == '/v1/records') {
+      offerOnly = res.headers.value(_sendOnly) == '1';
       supportsFiles = res.headers.value(_filesCapability) == '1';
       supportsLarge = supportsFiles && res.headers.value(_large) == '1';
       resumable = supportsLarge && res.headers.value(_resume) == '1';
     } else if (method == 'POST' && supportsLarge) {
       wanted = res.headers.value(_wanted);
+      if (scoped) {
+        minimalAck = res.headers.value(_sendOnly) == 'ack';
+        for (final pair
+            in (res.headers[_written]?.singleOrNull ?? '').split(',').take(2)) {
+          final parts = pair.split(':');
+          if (parts.length == 2) {
+            written[parts.first] = int.tryParse(parts.last) ?? 0;
+          }
+        }
+      }
       if (resumable) {
         offset = int.tryParse(res.headers.value(_offset) ?? '0') ?? -1;
       }
@@ -181,11 +244,56 @@ class _PeerConnection {
   void close() => client.close(force: true);
 }
 
+/// One foreground Send gesture (or overlapping explicit sends). Never persisted.
+/// Card ids select metadata; hashes alone cannot distinguish two equal files.
+class SendScope {
+  SendScope(Iterable<Peer> peers) : grants = peers.map((p) => p.key).toSet();
+  final Set<String> grants;
+  final ids = <String>{};
+  int preparing = 0;
+  bool progressed = false, completed = false;
+  void activity() => progressed = true;
+  bool permits(CardRecord card) => ids.contains(card.id) && card.size != null;
+
+  // A peer repeating the same Range must not keep the service alive.
+  final _sent = <(String, String), int>{};
+  void Function(int) outgoing(String grant, String file) => (end) {
+    final key = (grant, file);
+    if (end <= (_sent[key] ?? 0)) return;
+    _sent[key] = end;
+    activity();
+  };
+
+  final _highWater = <(String, String), ValueNotifier<int>>{};
+  ValueNotifier<int> watch(String grant, String name) =>
+      _highWater.putIfAbsent((grant, name), () => ValueNotifier(0));
+
+  void noteWritten(String grant, CardRecord card, int count) {
+    if (!grants.contains(grant) ||
+        !permits(card) ||
+        count <= 0 ||
+        count > card.size!) {
+      return;
+    }
+    final high = watch(grant, card.file!);
+    if (count <= high.value) return;
+    high.value = count;
+    activity();
+  }
+}
+
 class PeerSync extends ChangeNotifier {
-  PeerSync(this.store, {DateTime Function()? clock})
+  PeerSync(this.store, {DateTime Function()? clock, this.sendOnly})
     : clock = clock ?? DateTime.now;
   final CardStore store;
   final DateTime Function() clock;
+  final SendScope? sendOnly;
+  Iterable<Peer> get _peers =>
+      store.config.peers.where((p) => sendOnly?.grants.contains(p.key) ?? true);
+  Iterable<CardRecord> get _offers =>
+      store.cards.where((card) => sendOnly?.permits(card) ?? true);
+  Iterable<CardRecord> get _records =>
+      sendOnly == null ? store.records : _offers;
   HttpServer? _server;
   bool _busy = false, _closed = false;
   int _fileUploads = 0, _servingFiles = 0;
@@ -194,10 +302,14 @@ class PeerSync extends ChangeNotifier {
       _sending.isNotEmpty ||
       _servingFiles > 0 ||
       _connections.any((connection) => connection.transferring);
+  bool _awaitingPublication = false;
   bool get caughtUp =>
+      !_busy &&
+      !_awaitingPublication &&
       !transferring &&
-      !store.cards.any(store.pending) &&
-      store.config.peers.every(
+      (sendOnly?.preparing ?? 0) == 0 &&
+      !_offers.any(store.pending) &&
+      _peers.every(
         (peer) => statusFor(peer).state == PeerConnectionState.synced,
       );
   // Independent sockets keep the two-second record exchange free during a transfer.
@@ -207,9 +319,11 @@ class PeerSync extends ChangeNotifier {
   final _progress = <String, int>{};
   final _prepared = <String, int>{};
   final _attempts = <String, int>{};
-  final _after = <String, DateTime>{};
+  final _after = <String, ({DateTime retryAt, int written})>{};
   int? progress(String name) => _progress[name];
-  bool retrying(String name) => _after.containsKey(name);
+  int? pausedProgress(String name) => _after[name]?.written;
+  bool retrying(String name) =>
+      !_receiving.containsKey(name) && _after.containsKey(name);
 
   Future<void> cancel(String name) async {
     _after.remove(name);
@@ -230,7 +344,7 @@ class PeerSync extends ChangeNotifier {
       store.pending(card) &&
       !store.cancelled(card.file!) &&
       !store.failures.containsKey(card.file) &&
-      !(_after[card.file]?.isAfter(clock()) ?? false) &&
+      !(_after[card.file]?.retryAt.isAfter(clock()) ?? false) &&
       !_receiving.containsKey(card.file) &&
       _receiving.length < 2;
 
@@ -310,7 +424,12 @@ class PeerSync extends ChangeNotifier {
               _ => 'Connection lost',
             };
           } else {
-            _after[name] = clock().add(Duration(seconds: 1 << attempt));
+            // Keep the last write visible while the sender is away. This is
+            // never a resume offset: recover() must verify the journal first.
+            _after[name] = (
+              retryAt: clock().add(Duration(seconds: 1 << attempt)),
+              written: _progress[name] ?? 0,
+            );
           }
         }
         rethrow;
@@ -351,7 +470,7 @@ class PeerSync extends ChangeNotifier {
     if (_closed || _sending.containsKey(key) || _sending.length >= 2) {
       return;
     }
-    final card = store.cards
+    final card = _offers
         .where(
           (c) =>
               c.file == name &&
@@ -369,6 +488,7 @@ class PeerSync extends ChangeNotifier {
           store.attachmentFile(name),
           size: card.size,
           offset: peer.offset,
+          scope: sendOnly,
         )
         .catchError((Object _) {
           // The receiver may cancel, or start a simultaneous pull.
@@ -423,7 +543,11 @@ class PeerSync extends ChangeNotifier {
       unawaited(() async {
         try {
           connection.incoming = decodeRecords(
-            await connection.request('GET', '/v1/records'),
+            await connection.request(
+              'GET',
+              '/v1/records',
+              scoped: sendOnly != null,
+            ),
           );
           if (result.isCompleted) {
             connection.close();
@@ -501,7 +625,7 @@ class PeerSync extends ChangeNotifier {
 
   bool _authorized(HttpRequest request) {
     final auth = request.headers[HttpHeaders.authorizationHeader]?.singleOrNull;
-    return store.config.peers.any((peer) => auth == 'Bearer ${peer.key}');
+    return _peers.any((peer) => auth == 'Bearer ${peer.key}');
   }
 
   Future<void> _serve(HttpRequest request) async {
@@ -509,7 +633,13 @@ class PeerSync extends ChangeNotifier {
     final resume = large && request.headers.value(_resume) == '1';
     bool accepts(int size) => large && (resume || size <= _legacyLimit);
     try {
-      if (request.uri.path.startsWith('/v2/pair/') && pairingHandler != null) {
+      if (sendOnly != null &&
+          request.uri.path != '/v1/records' &&
+          !(request.method == 'GET' &&
+              request.uri.path.startsWith('/v1/files/'))) {
+        request.response.statusCode = HttpStatus.forbidden;
+      } else if (request.uri.path.startsWith('/v2/pair/') &&
+          pairingHandler != null) {
         await pairingHandler!(request);
       } else if (!_authorized(request)) {
         request.response.statusCode = HttpStatus.unauthorized;
@@ -518,9 +648,16 @@ class PeerSync extends ChangeNotifier {
         request.response.headers.set(_filesCapability, '1');
         request.response.headers.set(_large, '1');
         request.response.headers.set(_resume, '1');
+        if (sendOnly != null) request.response.headers.set(_sendOnly, '1');
+        if (request.headers.value(_sendOnly) == '1') {
+          // The sender needs capabilities, not our inbox. Acknowledge only
+          // the exact records it offers in the subsequent POST.
+          request.response.write('[]');
+          return;
+        }
         final files = request.headers.value(_filesCapability) == '1';
         final records = <CardRecord>[];
-        for (final record in store.records) {
+        for (final record in _records) {
           if (record.size != null &&
               (!accepts(record.size!) || store.pending(record))) {
             continue;
@@ -538,9 +675,13 @@ class PeerSync extends ChangeNotifier {
         );
       } else if (request.uri.path == '/v1/records' &&
           request.method == 'POST') {
-        final records = decodeRecords(
-          await readLimited(request, maxMetadataBytes),
-        );
+        final body = await readLimited(request, maxMetadataBytes);
+        if (sendOnly != null) {
+          // The peer may POST its entire inbox after a pull. Never import it.
+          request.response.statusCode = HttpStatus.noContent;
+          return;
+        }
+        final records = decodeRecords(body);
         final ready = <CardRecord>[];
         for (final card in records) {
           if (card.size != null) {
@@ -551,6 +692,28 @@ class PeerSync extends ChangeNotifier {
           }
         }
         await store.merge(ready);
+        if (resume && request.headers[_written]?.singleOrNull == '1') {
+          // Answer only for ids already supplied by this authenticated peer.
+          // No other pending card, filename or hash is exposed.
+          final counts = <String, int>{};
+          final reported = <String>{};
+          for (final card in ready) {
+            final count = _progress[card.file];
+            if (count != null &&
+                count > 0 &&
+                store.stillNeeded(card) &&
+                reported.add(card.file!)) {
+              counts[card.id] = count;
+              if (counts.length == 2) break;
+            }
+          }
+          if (counts.isNotEmpty) {
+            request.response.headers.set(
+              _written,
+              counts.entries.map((e) => '${e.key}:${e.value}').join(','),
+            );
+          }
+        }
         final offered = ready
             .where((c) => c.size != null)
             .map((c) => c.file)
@@ -573,7 +736,26 @@ class PeerSync extends ChangeNotifier {
             break;
           }
         }
-        request.response.statusCode = HttpStatus.noContent;
+        if (resume && request.headers.value(_sendOnly) == '1') {
+          final live = {for (final card in store.cards) card.id: card};
+          final confirmed = <String>[];
+          for (final offer in ready) {
+            final card = live[offer.id];
+            if (card != null &&
+                card.size != null &&
+                card.size == offer.size &&
+                card.file == offer.file &&
+                !store.pending(card) &&
+                await store.attachmentFile(card.file!).exists()) {
+              confirmed.add(card.id);
+            }
+          }
+          request.response.headers.set(_sendOnly, 'ack');
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode(confirmed));
+        } else {
+          request.response.statusCode = HttpStatus.noContent;
+        }
       } else if (request.uri.path.startsWith('/v1/files/')) {
         final name = request.uri.path.substring('/v1/files/'.length);
         final file = store.attachmentFile(name);
@@ -620,7 +802,7 @@ class PeerSync extends ChangeNotifier {
             _fileUploads--;
           }
         } else if (request.method == 'GET' &&
-            store.cards.any((c) => c.file == name && !store.pending(c)) &&
+            _offers.any((c) => c.file == name && !store.pending(c)) &&
             await file.exists()) {
           request.response.headers.contentType = ContentType.binary;
           final length = await file.length();
@@ -644,7 +826,15 @@ class PeerSync extends ChangeNotifier {
           }
           request.response.contentLength = length - start;
           try {
-            await _sendBytes(request.response, file, start);
+            final key = request.headers[HttpHeaders.authorizationHeader]!.single
+                .substring(7);
+            await _sendBytes(
+              request.response,
+              file,
+              start,
+              sendOnly?.outgoing(key, name),
+              sendOnly?.watch(key, name),
+            );
           } catch (_) {
             /* Receiver disconnected. Headers already sent. */
           }
@@ -695,7 +885,8 @@ class PeerSync extends ChangeNotifier {
     _after.removeWhere((key, _) => !pending.contains(key));
     _attempts.removeWhere((key, _) => !pending.contains(key));
     _busy = true;
-    final peers = store.config.peers.toList();
+    _awaitingPublication = false;
+    final peers = _peers.toList();
     final ids = peers.map(_peerId).toSet();
     _statuses.removeWhere((id, _) => !ids.contains(id));
     errors.removeWhere((address, _) => !peers.any((p) => p.address == address));
@@ -718,6 +909,22 @@ class PeerSync extends ChangeNotifier {
     try {
       connection = await _connect(peer);
       final incoming = connection.incoming;
+      if (connection.offerOnly) {
+        // This peer is reachable but cannot accept our half of an exchange.
+        // Waiting for its next normal pass must not renew the idle watchdog.
+        _awaitingPublication = true;
+        if (sendOnly != null) {
+          _synced(peer, connection);
+          return;
+        }
+      }
+      if (sendOnly != null) {
+        // A scoped session only consumes acknowledgements. In particular, do
+        // not fetch images, pull files or merge unrelated records from GET.
+        await _offer(connection, incoming);
+        _synced(peer, connection);
+        return;
+      }
       final request = connection.request;
       final missing = <String>{};
       for (final card in incoming) {
@@ -761,6 +968,11 @@ class PeerSync extends ChangeNotifier {
           if (offered.contains(card.file)) _pull(connection, card);
         }
       }
+      if (connection.offerOnly) {
+        // Do not push local images, attachments or metadata into a Send pass.
+        _synced(peer, connection);
+        return;
+      }
       final supportsFiles = connection.supportsFiles;
       final remoteImages = incoming
           .where((c) => !c.deleted)
@@ -785,41 +997,8 @@ class PeerSync extends ChangeNotifier {
           );
         }
       }
-      await request(
-        'POST',
-        '/v1/records',
-        body: utf8.encode(
-          jsonEncode(
-            store.records
-                .where(
-                  (r) => r.size == null
-                      ? supportsFiles || r.kind != 'file'
-                      : connection!.accepts(r.size!) && !store.pending(r),
-                )
-                .map((r) => r.toJson())
-                .toList(),
-          ),
-        ),
-      );
-      if (connection.wanted case final name?) _push(connection, name);
-      errors.remove(peer.address);
-      _status(
-        peer,
-        PeerConnectionStatus(
-          state: PeerConnectionState.synced,
-          reason:
-              store.cards.any(
-                (c) =>
-                    c.size != null &&
-                    !store.pending(c) &&
-                    !connection!.accepts(c.size!),
-              )
-              ? 'Update this peer to receive larger files'
-              : null,
-          address: connection.address,
-          lastSynced: clock(),
-        ),
-      );
+      await _offer(connection, incoming);
+      _synced(peer, connection);
     } catch (error) {
       // A sleeping peer is expected; keep local content and retry independently.
       final reason = _reason(error);
@@ -836,6 +1015,78 @@ class PeerSync extends ChangeNotifier {
       connection?.close();
       _connections.remove(connection);
     }
+  }
+
+  Future<void> _offer(
+    _PeerConnection connection,
+    List<CardRecord> incoming,
+  ) async {
+    final offers = _records
+        .where(
+          (r) => r.size == null
+              ? connection.supportsFiles || r.kind != 'file'
+              : connection.accepts(r.size!) && !store.pending(r),
+        )
+        .toList();
+    final response = await connection.request(
+      'POST',
+      '/v1/records',
+      scoped: sendOnly != null && connection.resumable,
+      body: utf8.encode(jsonEncode(offers.map((r) => r.toJson()).toList())),
+    );
+    if (connection.minimalAck) {
+      final confirmed = (jsonDecode(utf8.decode(response)) as List)
+          .whereType<String>()
+          .toSet();
+      incoming = offers.where((r) => confirmed.contains(r.id)).toList();
+    }
+    if (connection.written.isNotEmpty) {
+      for (final card in _offers) {
+        sendOnly?.noteWritten(
+          connection.peer.key,
+          card,
+          connection.written[card.id] ?? 0,
+        );
+      }
+    }
+    if (connection.wanted case final name?) _push(connection, name);
+    // A records POST may only start prefix recovery, and a 202 may still
+    // precede verification. Only a subsequent live offer confirms the file.
+    if (sendOnly != null || connection.supportsLarge) {
+      final published = {
+        for (final card in incoming)
+          if (!card.deleted && !card.expired(store.clock()))
+            (card.id, card.file, card.size),
+      };
+      _awaitingPublication |= _offers.any(
+        (card) =>
+            card.size != null &&
+            !store.pending(card) &&
+            (sendOnly != null || connection.accepts(card.size!)) &&
+            !published.contains((card.id, card.file, card.size)),
+      );
+    }
+  }
+
+  void _synced(Peer peer, _PeerConnection connection) {
+    errors.remove(peer.address);
+    _status(
+      peer,
+      PeerConnectionStatus(
+        state: PeerConnectionState.synced,
+        reason:
+            _offers.any(
+              (c) =>
+                  c.size != null &&
+                  !store.pending(c) &&
+                  !connection.accepts(c.size!),
+            )
+            ? 'Update this peer to receive larger files'
+            : null,
+        address: connection.address,
+        lastSynced: clock(),
+      ),
+    );
   }
 
   Future<void> close() async {

@@ -133,8 +133,13 @@ void main() {
         await target.started.future.timeout(const Duration(seconds: 30));
         await tx.close();
         await target.finished.future.timeout(const Duration(seconds: 45));
-        await rx.close();
         final part = target.partial(card);
+        while (rx.transferring) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(rx.retrying(name), isTrue);
+        expect(rx.pausedProgress(name), await part.data.length());
+        await rx.close();
         final offset = await part.recover(() => false);
         expect(offset, greaterThanOrEqualTo(3 * mib));
         expect(offset, lessThan(size));
@@ -173,6 +178,52 @@ void main() {
       timeout: Timeout(Duration(minutes: bulk ? 30 : 2)),
     );
   }
+
+  test(
+    'sender waits for verified publication across resume preparation',
+    () async {
+      final card = await make(24 * mib + 1);
+      final name = card.file!;
+      final original = source.attachmentFile(name);
+      final part = target.partial(card);
+      await target.merge([card]);
+      await expectLater(
+        target.receiveLarge(
+          card,
+          original.openRead(0, 12 * mib + 123),
+          (_) {},
+          () => false,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      expect(await part.data.length(), 12 * mib + 123);
+      expect(await target.attachmentFile(name).exists(), isFalse);
+      source.config.peers.add(
+        Peer('127.0.0.1:${rx.port}', target.grant, pin: target.identity.pin),
+      );
+      // A successful metadata POST can start a prefix scan without requesting
+      // bytes. Ending a hidden sender's session here strands the partial.
+      await tx.sync();
+      expect(tx.transferring, isFalse);
+      expect(tx.caughtUp, isFalse);
+      while (rx.progress(name) != null) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await tx.sync();
+      while (rx.transferring || tx.transferring) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(target.range, 'bytes ${12 * mib}-${card.size! - 1}/${card.size}');
+      final hash = await sha256
+          .bind(target.attachmentFile(name).openRead())
+          .single;
+      expect('$hash.bin', name);
+      expect(await part.data.exists(), isFalse);
+      expect(tx.caughtUp, isFalse);
+      await tx.sync();
+      expect(tx.caughtUp, isTrue);
+    },
+  );
 
   test(
     'cancel interrupts a stalled stream before the inactivity timer',

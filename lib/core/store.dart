@@ -378,18 +378,20 @@ class CardStore {
     return card;
   });
 
-  Future<void> addLargeImage(
+  Future<CardRecord> addLargeImage(
     List<int> bytes,
     String name, {
     String? sourceName,
+    void Function()? activity,
   }) async {
     final staging = Directory(p.join(directory.path, 'staging'));
     await staging.create(recursive: true);
     final temp = File(p.join(staging.path, '${const Uuid().v4()}.tmp'));
     try {
       await space.run(directory, bytes.length, (_) => temp.writeAsBytes(bytes));
-      await addAttachment(
+      return await addAttachment(
         temp,
+        activity: activity,
         name: name,
         staged: true,
         confirmedSize: bytes.length,
@@ -405,6 +407,7 @@ class CardStore {
     File source, {
     String? name,
     int? confirmedSize,
+    void Function()? activity,
     bool imagePreview = false,
     String? imageName,
     bool staged = false,
@@ -422,7 +425,11 @@ class CardStore {
       if (confirmedSize == null ? size > maxFileBytes : size != confirmedSize) {
         throw const FormatException('File size changed');
       }
-      file = '${await sha256.bind(source.openRead()).single}.bin';
+      final bytes = source.openRead().map((chunk) {
+        activity?.call();
+        return chunk;
+      });
+      file = '${await sha256.bind(bytes).single}.bin';
       if (await source.length() != size) {
         throw const FormatException('File size changed');
       }
@@ -434,7 +441,10 @@ class CardStore {
         (release) => _putAttachment(
           source.openRead(),
           size: confirmedSize,
-          written: release,
+          written: (bytes) {
+            release(bytes);
+            activity?.call();
+          },
         ),
       );
     }

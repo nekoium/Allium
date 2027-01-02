@@ -268,7 +268,9 @@ class _SettingsPageState extends State<SettingsPage>
                     children: [
                       const Text('Background sync'),
                       Text(
-                        running
+                        system?['sending'] == true
+                            ? 'Sending files'
+                            : running
                             ? 'Syncing · Up to 15 minutes'
                             : config.hasActiveSync
                             ? 'One sync · Up to 15 minutes'

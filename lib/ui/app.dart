@@ -602,6 +602,8 @@ String userMessage(Object error) {
   }
   const safe = {
     'Choose a separate sync folder',
+    'Background sending unavailable. Keep Allium open to finish.',
+    'Background sending paused. Keep Allium open to resume.',
     'Device still paired. Check local storage and try removing it again.',
     'Content synced. Could not remove old pairing data. Check folder access and retry.',
     'Cannot open link',

@@ -1,19 +1,33 @@
 # Android background sync
 
-**Settings → Background sync → Start** asks Android to let an existing sync finish after leaving Allium. Pair a device or select a folder first. The button requires a visible sync notification and an unrestricted app. The **Notifications** switch controls card arrivals, not the session. Android can collapse the silent notification; expand it for **Stop**.
+## User outcome
+
+On a paired Android device, confirm **Send** for a large LAN file. Leave Allium, switch apps or lock the screen. The paired computer should receive a usable, verified file without another Start tap or a trip back to the phone. While Allium is sending, Android shows a silent **Sending files** notification with **Stop**. You can also stop from Settings. Stop ends background work, not the card or its checkpoint.
+
+**Settings → Background sync → Start** is still available for a separate general sync pass, including shared folders. Both paths require a visible, stoppable notification and an unrestricted app. The **Notifications** switch controls card arrivals, not the service. If Android refuses or ends the service, keep Allium open on the same network to resume. Do not cancel, delete or resend the card just to recover a connection.
 
 This replaces unattended listening. Open Allium to catch up while items are still live. Existing explicit on/off choices migrate to history only (`legacyBackgroundChoice`); inferred defaults are discarded. Neither is an authorization. No boot receiver, scheduled worker, resume retry or sticky service restores a session.
 
-## Boundaries
+## Platform limits
 
-- The native service owns the session. Only a Start tap requests promotion. Settings reads actual state; a rejected request is not retried. The service keeps the cached Flutter engine alive, not a second sync engine.
-- A successful folder pass completes the session. LAN completes after a successful exchange with every configured peer when there are no pending files or active payloads. A disconnected peer or unfulfilled item can leave the session waiting. Discovery, scans, metadata polls and failed connection attempts do not renew it. An in-flight file/image transfer, file verification or folder pass counts as work.
-- Stop in Settings, Stop or dismissal in the notification shade, loss of notification access, 60 seconds idle, a 15-minute elapsed-time cap or an [Android timeout](https://developer.android.com/develop/background-work/services/fgs/timeout) ends the session. Both timeout callbacks remove foreground status and stop synchronously. The native watchdog checks elapsed time each second while scheduled; Android may suspend execution or end the process earlier.
+- [Android 12 and later](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start) restrict starting foreground services from the background. Request promotion from the foreground action, not a delayed network event.
+- [Data sync](https://developer.android.com/develop/background-work/services/fgs/service-types#data-sync) covers uploads and downloads. The manifest declares `dataSync` and the corresponding foreground-service permissions. Requiring a visible notification is also an Allium product safeguard.
+- [Android 15 and later](https://developer.android.com/develop/background-work/services/fgs/timeout) limit apps targeting API 35+ to six hours of background `dataSync` work per 24 hours across services of that type. A foreground return resets that system budget. This is not a guaranteed runtime. Android can refuse promotion, suspend execution or kill the process earlier.
+
+## Current implementation (replaceable)
+
+- Send requests promotion before hashing the approved file. A fresh LAN transport restricts both record offers and file requests to those card IDs and the grants present at Send. Two cards with identical bytes are not interchangeable. Overlapping explicit sends share a pass. A Send during a manual pass narrows that pass. No discovery, unrelated pulls, folder sync or accepting incoming cards during a scoped send. Returning to ordinary foreground sync restores the normal inbox behavior.
+- The native service owns the session and retains the cached Flutter engine. No persistent Send permission, automatic retry of a rejected promotion or restart on a network event. Settings reads actual state.
+- A successful folder pass completes the session. LAN completion requires a successful exchange with every peer in scope, no pending files or active payloads, and confirmation of publication. For a scoped Send, updated receivers return only verified card IDs in the records POST response, after matching the live card’s ID, file hash and size. With older receivers, the sender checks for the same match in the records GET response. A successful POST or HTTP 202 alone is not confirmation. If both peers are in Send-only mode, neither accepts the other’s offers. Both may wait until idle timeout; bring the apps back to the foreground to resume ordinary sync.
+- Android does not require notification permission to start a foreground service. Allium requires it so **Stop** stays visible in the notification shade. If permission is denied or the service channel is blocked, keep Allium open to finish. Stop in Settings, Stop or dismissal in the notification shade, loss of notification access, 60 seconds idle or an OS timeout ends the session. Both timeout callbacks remove foreground status and stop synchronously. Only the separate manual pass retains the product's 15-minute cap. An explicit Send is not cut off at 900 seconds.
+- During Send, local preparation counts as work. After that, only forward progress renews the idle timer. Outgoing byte offsets and authenticated receiver write counts from records POST responses have separate high-water marks per grant and file. Each must exceed its own previous maximum; receiver counts must also match an offered ID and stay within the file size. Replaying a Range, polling metadata, retrying a connection or repeating a count buys no extra time. Even the final byte count does not prove delivery. Older receivers omit this hint. If a tunnel buffers enough data to hide all writes, the sender can hit a 30-second socket inactivity deadline and then the session idle limit even as the old receiver drains its buffer. Reopen both apps to resume from verified blocks; update both for slow links.
 - While hidden without a session the sync timer, discovery and LAN sockets are closed. Each Android folder pass carries a native generation ticket. Start, service release (including Stop and timeout), and hiding without a session invalidate previous tickets. The provider worker checks that ticket before directory queries, between cursor rows and before each prune query and deletion. An in-flight provider operation may finish, but a result obtained across Stop cannot authorize another deletion, even after a new Start. Ending a session does not cancel the item, delete partial files, clear arrival notifications or extend expiry. Normal sync while visible is independent of the service.
 
 ## Demonstration and verification
 
-Use a disposable Android device and a test peer. With the peer offline, open Settings, tap Start, go Home, expand the silent Allium notification and tap Stop. Reopen Settings: Start is available again. Repeat using Stop in Settings. Start a large transfer, tap Start and return Home. Demonstrate the independent card and silent sync notifications. Stop the session, then reopen and explicitly start again to finish the pending file. Show the sync notification disappearing on completion. Do not use real cards or credentials.
+Use a disposable Android device, isolated paired computer and synthetic data. Follow the [acceptance matrix](VALIDATION.md#android-send-acceptance-031). Confirm **Send** once, not Settings → Start. Check the receiving computer's file and SHA-256, not just the phone notification. Separately test the optional manual pass and both Stop controls.
+
+## Historical evidence (not the current Send contract)
 
 **Historical pre-TLS reproduction (#64 only):** the commands below and the `--cap` script seed an HTTP peer in plaintext settings. They do not configure a v2 peer and must not be used on the current app. For secure upgrades and transfers use the [isolated LAN driver](security/README.md#windows--android-acceptance-driver); it does not re-test notification or service timeouts.
 
@@ -78,6 +92,6 @@ kotlinc android/app/src/main/kotlin/dev/nekoium/allium/FolderPass.kt test/androi
 java -jar folder-test.jar
 ```
 
-For the independent app cap, run `node tools/android_session_smoke.mjs emulator-5582 --cap` on a disposable `Allium47Batch` AVD with no Android timeout override. This uses a throttled 24 MiB transfer, checks continued progress through 890 seconds, and asserts that traffic stops near 900 seconds with the card still pending. The shorter Android timeout scenarios above do not substitute for this check.
+The historical `--cap` case applied to the old manual HTTP pass. It is not an acceptance test for a confirmed Send; sustained progress must now continue across 900 seconds unless Android intervenes.
 
 Not covered by these emulator results: physical devices or OEM power management.

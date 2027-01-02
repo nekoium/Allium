@@ -28,6 +28,7 @@ class BackgroundSyncService : Service() {
         private var current: BackgroundSyncService? = null
         private var pending: MethodChannel.Result? = null
         val running get() = current != null
+        val sending get() = current?.sendOnly == true
 
         fun visible(context: Context): Boolean {
             val manager = context.getSystemService(NotificationManager::class.java)
@@ -35,15 +36,36 @@ class BackgroundSyncService : Service() {
                 manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        fun start(context: Context, result: MethodChannel.Result) {
-            if (running || pending != null || !visible(context) ||
+        fun start(context: Context, result: MethodChannel.Result, send: Boolean = false) {
+            if (pending != null || !visible(context) ||
                 context.getSystemService(ActivityManager::class.java).isBackgroundRestricted) {
                 result.success(false)
                 return
             }
+            // An explicit Send narrows an existing manual pass. Do not race
+            // a second service start or inherit the manual 15-minute deadline.
+            current?.let { service ->
+                if (!send || service.sendOnly) {
+                    result.success(false)
+                    return
+                }
+                service.sendOnly = true
+                try {
+                    service.promote()
+                    activity()
+                    service.changed(true)
+                    result.success(true)
+                } catch (_: RuntimeException) {
+                    service.sendOnly = false
+                    result.success(false)
+                }
+                return
+            }
             pending = result
             try {
-                context.startForegroundService(Intent(context, BackgroundSyncService::class.java))
+                context.startForegroundService(
+                    Intent(context, BackgroundSyncService::class.java).putExtra("send", send)
+                )
             } catch (_: IllegalStateException) {
                 resolve(false)
             } catch (_: SecurityException) {
@@ -70,10 +92,11 @@ class BackgroundSyncService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val started = SystemClock.elapsedRealtime()
     private var lastWork = started
+    private var sendOnly = false
 
     private fun checkLimits() {
         val now = SystemClock.elapsedRealtime()
-        if (!visible(this) || now - started >= LIMIT_MS || now - lastWork >= IDLE_MS) {
+        if (!visible(this) || (!sendOnly && now - started >= LIMIT_MS) || now - lastWork >= IDLE_MS) {
             finish()
         } else {
             handler.postDelayed(::checkLimits, 1000)
@@ -103,7 +126,7 @@ class BackgroundSyncService : Service() {
         )
         val builder = Notification.Builder(this, CHANNEL)
             .setContentTitle("Allium")
-            .setContentText("Syncing in background · Up to 15 minutes")
+            .setContentText(if (sendOnly) "Sending files" else "Syncing in background · Up to 15 minutes")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
             .setDeleteIntent(stop)
@@ -128,6 +151,7 @@ class BackgroundSyncService : Service() {
         } else if (current == null) {
             if (intent != null && pending != null && visible(this)) {
                 try {
+                    sendOnly = intent.getBooleanExtra("send", false)
                     promote()
                     FolderPass.invalidate()
                     current = this

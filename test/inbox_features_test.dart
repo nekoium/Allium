@@ -12,6 +12,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+class _SendServices extends _AndroidServices {
+  _SendServices(super.store);
+  int starts = 0;
+  bool denied = true;
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool> startSending() async {
+    starts++;
+    if (denied) return false;
+    throw PlatformException(code: 'restricted');
+  }
+}
+
 class _AndroidServices extends PlatformServices {
   _AndroidServices(super.store);
   @override
@@ -354,6 +370,9 @@ void main() {
     await render(retrying: true);
     expect(find.text('Retrying…'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+    await render(progress: 2021654528, retrying: true);
+    expect(find.text('Paused · 1.88 / 3 GiB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     await render(progress: card.size);
     expect(find.text('Verifying…'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
@@ -424,6 +443,43 @@ void main() {
       await services.dispose();
     },
   );
+
+  test('only an approved Send asks for promotion; denial keeps the file', () async {
+    // Initialize without opening a LAN server or touching native desktop APIs.
+    store.config.mode = 'syncthing';
+    final platform = _SendServices(store);
+    final controller = app = AppController(store, platform);
+    await controller.start();
+    store.config.mode = 'lan';
+    store.config.peers.add(Peer('127.0.0.1:1', 'a' * 32, pin: 'b' * 64));
+    final file = File('${directory.path}/fixture.mp4');
+    final handle = await file.open(mode: FileMode.write);
+    await handle.truncate(maxFileBytes + 1);
+    await handle.close();
+    platform.confirmLarge = (_, _) async => false;
+    await platform.importFile(file, 'fixture.mp4');
+    expect(platform.starts, 0);
+    expect(store.cards, isEmpty);
+    platform.confirmLarge = (_, _) async => true;
+    final warning = controller.errors.stream.first;
+    await platform.importFile(file, 'fixture.mp4');
+    expect(userMessage(await warning), contains('Keep Allium open'));
+    expect(platform.starts, 1);
+    expect(await file.exists(), isTrue);
+    expect(
+      await store.attachmentFile(store.cards.single.file!).exists(),
+      isTrue,
+    );
+    await controller.tick();
+    expect(platform.starts, 1);
+    platform.denied = false;
+    final refused = controller.errors.stream.first;
+    expect(await platform.beginSend!(), isNull);
+    expect(userMessage(await refused), contains('Keep Allium open'));
+    expect(platform.starts, 2);
+    await controller.tick();
+    expect(platform.starts, 2);
+  });
 
   testWidgets('Android Start and Stop are actions, never a saved switch', (
     tester,
