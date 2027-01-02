@@ -32,11 +32,14 @@ jobs:
           candidate=2c0a9e0b4269fb4b4643d326a2fae641ce4595f9
           git diff --exit-code "$candidate" -- lib test windows android pubspec.yaml pubspec.lock
           mkdir -p evidence
+          export_root="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then export_root=$(cygpath -u "$RUNNER_TEMP"); fi
           for stage in before ten after; do
             ref=$candidate
             if [ "$stage" = before ]; then ref=v0.2.4; fi
-            mkdir "$RUNNER_TEMP/$stage"
-            git archive "$ref" | tar xf - -C "$RUNNER_TEMP/$stage"
+            mkdir "$export_root/$stage"
+            git archive "$ref" | (cd "$export_root/$stage" && tar xf -)
+            test -s "$export_root/$stage/pubspec.yaml"
             echo "$stage $(git rev-parse "$ref^{commit}")" >> evidence/builds.txt
           done
           node tools/verify030/prepare.cjs
