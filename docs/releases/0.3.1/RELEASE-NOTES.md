@@ -18,3 +18,9 @@ You can now see and stop a confirmed send from the notification shade after leav
 ## Windows
 
 If the connection drops, you can see how much was written instead of just a retry message.
+
+| Before · 0.3.0 | After · 0.3.1 |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/before-windows.png" width="350" alt="Windows shows Retrying after the connection drops"> | <img src="https://raw.githubusercontent.com/nekoium/Allium/v0.3.1/docs/releases/0.3.1/after-windows.png" width="350" alt="Windows shows Paused, 20 of 40 MiB written"> |
+
+*The same synthetic TLS interruption at 20 MiB. These [Windows debug clients](https://github.com/nekoium/Allium/actions/runs/53282621704) rendered the hidden window’s content directly at 2× (380 × 548 logical, 760 × 1096 PNG, 100% text). These are not desktop captures or upscaled images.*
