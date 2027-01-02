@@ -405,6 +405,7 @@ class CardStore {
     File source, {
     String? name,
     int? confirmedSize,
+    void Function()? activity,
     bool imagePreview = false,
     String? imageName,
     bool staged = false,
@@ -422,7 +423,11 @@ class CardStore {
       if (confirmedSize == null ? size > maxFileBytes : size != confirmedSize) {
         throw const FormatException('File size changed');
       }
-      file = '${await sha256.bind(source.openRead()).single}.bin';
+      final bytes = source.openRead().map((chunk) {
+        activity?.call();
+        return chunk;
+      });
+      file = '${await sha256.bind(bytes).single}.bin';
       if (await source.length() != size) {
         throw const FormatException('File size changed');
       }
@@ -434,7 +439,10 @@ class CardStore {
         (release) => _putAttachment(
           source.openRead(),
           size: confirmedSize,
-          written: release,
+          written: (bytes) {
+            release(bytes);
+            activity?.call();
+          },
         ),
       );
     }

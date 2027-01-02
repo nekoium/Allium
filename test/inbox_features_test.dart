@@ -354,6 +354,9 @@ void main() {
     await render(retrying: true);
     expect(find.text('Retrying…'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+    await render(progress: 2021654528, retrying: true);
+    expect(find.text('Paused · 1.88 / 3 GiB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     await render(progress: card.size);
     expect(find.text('Verifying…'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);

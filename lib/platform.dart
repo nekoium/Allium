@@ -65,6 +65,11 @@ class PlatformServices with WindowListener, TrayListener {
   bool _notifierReady = false;
   bool _desktopReady = false;
   void Function(bool)? backgroundChanged;
+  Future<SendScope?> Function()? beginSend;
+  void Function(SendScope, CardRecord?)? finishSend;
+
+  Future<bool> startSending() async =>
+      await native.invokeMethod<bool>('backgroundSend') == true;
 
   Future<void> setBackgroundSession(bool start) async {
     final running = await native.invokeMethod<bool>('backgroundSync', start);
@@ -291,15 +296,26 @@ class PlatformServices with WindowListener, TrayListener {
         if (error.message != 'Unsupported image') rethrow;
       }
     }
-    await store.addAttachment(
-      file,
-      imagePreview: isImage,
-      imageName: original,
-      name: name,
-      timestamp: started,
-      confirmedSize: length > maxFileBytes ? length : null,
-      staged: staged,
-    );
+    // Only the explicit large-file Send confirmation authorizes this pass.
+    // Promote before hashing, while the initiating Activity is still visible.
+    final scope = isAndroid && length > maxFileBytes
+        ? await beginSend?.call()
+        : null;
+    CardRecord? card;
+    try {
+      card = await store.addAttachment(
+        file,
+        imagePreview: isImage,
+        imageName: original,
+        name: name,
+        timestamp: started,
+        confirmedSize: length > maxFileBytes ? length : null,
+        staged: staged,
+        activity: scope?.activity,
+      );
+    } finally {
+      if (scope != null) finishSend?.call(scope, card);
+    }
   }
 
   Future<bool> _approve(String name, int length) async {

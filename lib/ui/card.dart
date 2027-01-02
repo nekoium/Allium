@@ -409,7 +409,7 @@ class _InboxCardState extends State<InboxCard> {
               },
             ),
             if (pending) ...[
-              if (active)
+              if (active && !widget.retrying)
                 Padding(
                   padding: const EdgeInsets.only(right: 8, bottom: 8),
                   child: LinearProgressIndicator(
@@ -426,7 +426,9 @@ class _InboxCardState extends State<InboxCard> {
                 cancelled
                     ? 'Cancelled'
                     : failure ??
-                          (active
+                          (widget.retrying && bytes > 0
+                              ? 'Paused · ${fileSize(widget.card.size!, bytes)}'
+                              : active
                               ? fileSize(widget.card.size!, bytes)
                               : bytes == widget.card.size
                               ? 'Verifying…'

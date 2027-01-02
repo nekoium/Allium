@@ -73,18 +73,79 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool get _canSync =>
       !_closed && (!platform.isAndroid || _visible || _session);
 
+  SendScope? _send;
+  Future<bool>? _promotion;
+
+  Future<SendScope?> _beginSend() async {
+    if (_closed ||
+        !platform.isAndroid ||
+        store.config.mode != 'lan' ||
+        store.config.peers.isEmpty ||
+        (_session && _send == null)) {
+      return null;
+    }
+    if (_active) {
+      final scope = _send ??= SendScope(store.config.peers);
+      scope.preparing++;
+      _generation++;
+      try {
+        if (_session || await (_promotion ??= platform.startSending())) {
+          if (_send == scope && !_closed) return scope;
+        }
+      } catch (_) {
+        // Promotion is optional. Never discard an explicitly chosen file.
+      }
+      if (_send == scope) {
+        _send = null;
+        _promotion = null;
+      }
+    }
+    if (!_closed) {
+      errors.add(
+        const FormatException(
+          'Background sending unavailable. Keep Allium open to finish.',
+        ),
+      );
+    }
+    return null;
+  }
+
+  void _finishSend(SendScope scope, CardRecord? card) {
+    // A late import must never revive a stopped or timed-out session.
+    if (_closed || scope != _send) return;
+    scope.preparing--;
+    if (card != null) scope.ids.add(card.id);
+    _generation++;
+    if (scope.preparing == 0 && scope.ids.isEmpty) {
+      unawaited(run(() => setBackgroundSession(false)));
+    } else {
+      _syncRequested = true;
+      unawaited(tick());
+    }
+  }
+
   Future<void> setBackgroundSession(bool start) async {
     if (!platform.isAndroid || _closed) return;
-    if (start && (!_active || !store.config.hasActiveSync || _session)) return;
+    if (start &&
+        (!_active || !store.config.hasActiveSync || _session || _send != null)) {
+      return;
+    }
     await platform.setBackgroundSession(start);
   }
 
   void _sessionChanged(bool running) {
     if (_closed || _session == running) return;
     final wasAllowed = _canSync;
+    final scoped = _send != null;
+    if (!running) {
+      _send = null;
+      _promotion = null;
+    }
     _session = running;
     _generation++;
-    if (_canSync != wasAllowed) {
+    // Recreate sockets on entry and exit: existing unscoped requests cannot
+    // continue as background work under a single Send authorization.
+    if (scoped || _canSync != wasAllowed) {
       unawaited(run(() => _queueConfiguration(false)));
     } else if (running) {
       unawaited(tick());
@@ -92,7 +153,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _poll() {
-    if (_session && (_folderBusy || _lan?.transferring == true)) {
+    final send = _send;
+    if (_session &&
+        (send?.progressed ?? (_folderBusy || _lan?.transferring == true))) {
+      if (send != null) send.progressed = false;
       unawaited(run(platform.backgroundActivity));
     }
     unawaited(tick());
@@ -125,7 +189,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _updateDiscovery() async {
-    if (_closed) return;
+    if (_closed || _send != null) return;
     final lan = _lan;
     if (lan != null && store.config.mode == 'lan') {
       final name = await platform.deviceName();
@@ -139,7 +203,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   PeerSync? _lan;
-  int? progress(String name) => _lan?.progress(name);
+  int? progress(String name) =>
+      _lan?.progress(name) ?? _lan?.pausedProgress(name);
   bool retrying(String name) => _lan?.retrying(name) ?? false;
   Future<void> cancelTransfer(CardRecord card) async {
     if (store.pending(card)) await _lan?.cancel(card.file!);
@@ -170,12 +235,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     });
     _platformErrors = platform.errors.stream.listen(errors.add);
     platform.backgroundChanged = _sessionChanged;
+    platform.beginSend = _beginSend;
+    platform.finishSend = _finishSend;
     await platform.initialize();
     await configureSync();
   }
 
   Future<void> configureSync() async {
-    if (_session) await setBackgroundSession(false);
+    if (_session || _send != null) await setBackgroundSession(false);
     await _queueConfiguration(true);
   }
 
@@ -212,7 +279,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
     if (store.config.mode == 'lan') {
       try {
-        final lan = PeerSync(store)..pairingHandler = pairing.handle;
+        final lan = PeerSync(store, sendOnly: _session ? _send : null);
+        if (lan.sendOnly == null) lan.pairingHandler = pairing.handle;
         await lan.start();
         if (!_canSync) {
           await lan.close();
@@ -240,8 +308,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       var complete = false;
       if (store.config.mode == 'lan') {
         final lan = _lan;
-        await lan?.sync();
-        complete = lan?.caughtUp == true;
+        if (lan == null ||
+            lan.sendOnly != _send ||
+            (_send?.ids.isEmpty ?? false)) {
+          return;
+        }
+        await lan.sync();
+        complete = lan.caughtUp;
       } else if (store.config.folder != null) {
         _folderBusy = true;
         await platform.syncSelectedFolder(
@@ -290,7 +363,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> close() async {
     _closed = true;
     platform.backgroundChanged = null;
-    if (_session) await run(() => platform.setBackgroundSession(false));
+    platform.beginSend = null;
+    platform.finishSend = null;
+    if (_session || _send != null) {
+      await run(() => platform.setBackgroundSession(false));
+    }
     _copyReset?.cancel();
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
