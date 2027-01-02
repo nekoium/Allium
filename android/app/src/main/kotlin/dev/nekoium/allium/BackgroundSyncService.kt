@@ -37,9 +37,28 @@ class BackgroundSyncService : Service() {
         }
 
         fun start(context: Context, result: MethodChannel.Result, send: Boolean = false) {
-            if (running || pending != null || !visible(context) ||
+            if (pending != null || !visible(context) ||
                 context.getSystemService(ActivityManager::class.java).isBackgroundRestricted) {
                 result.success(false)
+                return
+            }
+            // An explicit Send narrows an existing manual pass. Do not race
+            // a second service start or inherit the manual 15-minute deadline.
+            current?.let { service ->
+                if (!send || service.sendOnly) {
+                    result.success(false)
+                    return
+                }
+                service.sendOnly = true
+                try {
+                    service.promote()
+                    activity()
+                    service.changed(true)
+                    result.success(true)
+                } catch (_: RuntimeException) {
+                    service.sendOnly = false
+                    result.success(false)
+                }
                 return
             }
             pending = result

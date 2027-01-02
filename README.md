@@ -84,7 +84,9 @@ ZIP and APK downloads have SHA-256 checksum files. [Release downloads and notes]
 2. In **Nearby**, select **Pair** next to your device. Compare all six groups on both screens, then choose **Allow** on both devices. Upgrading from plaintext pairing requires one new pairing after both apps are updated; subsequent updates keep your identity. Nearby uses local broadcasts. If discovery cannot find your device, use **Show QR** on that device and scan it with Allium on Android. QR pairing still needs a reachable network path.
 3. Drop a file into the Windows inbox. Open Allium on Android and tap **Download** on its card.
 
-Windows can keep syncing in the tray. On Android, sync normally runs while Allium is visible. To finish a transfer after leaving the app, tap **Settings → Background sync → Start**. Stop from Settings or the ongoing notification. Each [session](docs/ANDROID-SESSIONS.md) ends on completion, after a minute idle, or at 15 minutes at the latest. Android can end it sooner. Pairing, setup and previous preferences never start a session. Reopen Allium to catch up; unattended delivery is not guaranteed.
+Windows can keep syncing in the tray. On Android, tap **Send** on the large-file confirmation and you can leave Allium. No extra Start tap is needed. A silent notification lets you stop the send. If Android blocks or interrupts it, reopen both apps on the same network before the card expires. Keep the card and choose **Retry** on the receiver only if offered; **Cancel** discards its progress.
+
+**Settings → Background sync → Start** runs a separate manual pass. Pairing, setup and previous preferences never start one. [Background sessions and Android limits](docs/ANDROID-SESSIONS.md)
 
 <p align="center">
   <a href="docs/android-sessions/arrival.png"><img src="docs/android-sessions/arrival.png" width="320" alt="Android shows a file arrival separately from the silent sync notification"></a>

@@ -75,22 +75,35 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   SendScope? _send;
   Future<bool>? _promotion;
+  bool _pausedSend = false;
+
+  void _reportPausedSend() {
+    if (!_pausedSend || !_active || _closed) return;
+    _pausedSend = false;
+    errors.add(
+      const FormatException(
+        'Background sending paused. Keep Allium open to resume.',
+      ),
+    );
+  }
 
   Future<SendScope?> _beginSend() async {
     if (_closed ||
         !platform.isAndroid ||
         store.config.mode != 'lan' ||
-        store.config.peers.isEmpty ||
-        (_session && _send == null)) {
+        store.config.peers.isEmpty) {
       return null;
     }
     if (_active) {
+      final replacingManual = _session && _send == null;
       final scope = _send ??= SendScope(store.config.peers);
       scope.preparing++;
       _generation++;
       try {
-        if (_session || await (_promotion ??= platform.startSending())) {
-          if (_send == scope && !_closed) return scope;
+        if (await (_promotion ??= platform.startSending())) {
+          if (_closed || _send != scope) return null;
+          if (replacingManual) unawaited(run(() => _queueConfiguration(false)));
+          return scope;
         }
       } catch (_) {
         // Promotion is optional. Never discard an explicitly chosen file.
@@ -100,7 +113,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         _promotion = null;
       }
     }
-    if (!_closed) {
+    if (!_active) {
+      _pausedSend = true;
+    } else if (!_closed) {
       errors.add(
         const FormatException(
           'Background sending unavailable. Keep Allium open to finish.',
@@ -127,7 +142,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setBackgroundSession(bool start) async {
     if (!platform.isAndroid || _closed) return;
     if (start &&
-        (!_active || !store.config.hasActiveSync || _session || _send != null)) {
+        (!_active ||
+            !store.config.hasActiveSync ||
+            _session ||
+            _send != null)) {
       return;
     }
     await platform.setBackgroundSession(start);
@@ -138,6 +156,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     final wasAllowed = _canSync;
     final scoped = _send != null;
     if (!running) {
+      if (_send case final scope?
+          when !scope.completed &&
+              (scope.ids.isNotEmpty || scope.preparing > 0)) {
+        _pausedSend = true;
+        _reportPausedSend();
+      }
       _send = null;
       _promotion = null;
     }
@@ -324,6 +348,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         complete = true;
       }
       if (complete && _session && !cancelled()) {
+        _send?.completed = true;
         await setBackgroundSession(false);
       }
       _reportedFolderError = null;
@@ -352,6 +377,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     final wasAllowed = _canSync;
     _active = state == AppLifecycleState.resumed;
     _visible = _active || state == AppLifecycleState.inactive;
+    _reportPausedSend();
     if (wasAllowed != _canSync) {
       unawaited(run(() => _queueConfiguration(false)));
     } else if (_canSync) {

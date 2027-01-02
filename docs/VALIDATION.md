@@ -140,6 +140,22 @@ Trial evidence and install manifest remain local under `.tmp/trial2-*` and `.tmp
 
 Evidence remains local under `.tmp/trial3-*` and `.tmp/allium.json`; no app keys or pairing capabilities are included here.
 
+## Android Send acceptance (0.3.1)
+
+**Release gate:** use an empty app profile, a disposable Android emulator/device and a separate Windows inbox with test-only TLS identities. Do not use an existing user's cards, ADB server, pairing credentials or downloads. Verify the same task against 0.3.0 and the candidate. A settings toggle, notification or successful HTTP response is not proof of receipt.
+
+1. Pair the test devices. Add an unrelated card, a different file and an equal-content alias. Confirm **Send** once for a new file larger than 20 MiB. Do not tap Settings → Start. Try Home immediately after Send, then repeat midway with Home, another app and sleep. Delay the connection beyond 15 seconds. Leave the phone alone until the computer finishes. Test both a receiver GET and a sender PUT.
+2. Inspect the test peer's authenticated records and file responses. Only the selected IDs and their bytes should be available during the Send pass, including overlapping explicit sends. Do not import peer records into the sender. Later grants must not gain access. Check the ongoing notification, both Stop actions, app/system denial, idle expiry, OS timeout and no service resurrection on foreground return or restart.
+3. Verify progress past 900 seconds **while bytes are still moving**. Also throttle the receiving disk so the socket buffers fill. Duplicate record polls must not count as work. Include a 0.3.0 peer which sends no write hints. If Android or the network stops the pass, preserve the sender's card and the receiver's checkpoint. Retry after reconnecting and reopening. Record the first 206 Range or PUT Content-Range, compare it with the last contiguous valid MiB, and check the final SHA-256 independently. No Copy, Share or Download before verification. The originals and sender copy must be intact; only the verified file, not `.part` or `.blocks`, should remain on the receiver after completion.
+4. Confirm the service exits on acknowledgement and stays off after setup, pairing, reboot and idle relaunch. Test manual Start separately. Never use the old `--cap` HTTP driver as a Send acceptance gate.
+
+```sh
+flutter test test/send_scope_test.dart test/resume_test.dart test/large_files_test.dart test/disconnected_reads_test.dart test/inbox_features_test.dart test/import_background_test.dart
+flutter test --dart-define=ALLIUM_SLOW_DISK=true test/send_scope_test.dart --plain-name 'a slow receiver'
+```
+
+The first command exercises isolated TLS, checkpoint recovery, card selection, acknowledgement and UI states; the second paces the first 4 MiB in 128 KiB batches at 4.25 seconds per batch. These tests do not replace device lifecycle or notification checks. See [platform limits and recovery](ANDROID-SESSIONS.md).
+
 ## Remaining manual checks
 
 - Windows shortcut, blur/Escape hiding, staying open after creation, and tray Exit.
